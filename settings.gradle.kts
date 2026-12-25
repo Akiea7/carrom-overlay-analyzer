@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "CarromAimOverlay"
+rootProject.name = "CarromOverlayAnalyzer"
 include(":app")
