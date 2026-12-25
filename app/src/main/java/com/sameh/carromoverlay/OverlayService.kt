@@ -9,6 +9,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.RectF
 import android.media.Image
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -81,7 +82,7 @@ class OverlayService : Service() {
 
     private fun processFrame(image: Image) {
         val currentRenderer = renderer ?: return
-        val rect = currentRenderer.boardRect.copy()
+        val rect = RectF(currentRenderer.boardRect)
         val bitmap = imageToBitmap(image) ?: return
         try {
             val detected = BoardDetector.detect(bitmap, rect) ?: return
