@@ -28,6 +28,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 
 class OverlayService : Service() {
+
     private lateinit var windowManager: WindowManager
     private val mainHandler = Handler(Looper.getMainLooper())
     private val workerThread = HandlerThread("OverlayDetectorThread").apply { start() }
@@ -53,6 +54,7 @@ class OverlayService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val code = intent?.getIntExtra("RESULT_CODE", Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
         val data: Intent? = intent?.getParcelableExtra("DATA")
+
         if (code == Activity.RESULT_OK && data != null && capture == null) {
             val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             val projection = mgr.getMediaProjection(code, data)
@@ -84,16 +86,21 @@ class OverlayService : Service() {
         val currentRenderer = renderer ?: return
         val rect = RectF(currentRenderer.boardRect)
         val bitmap = imageToBitmap(image) ?: return
+
         try {
             val detected = BoardDetector.detect(bitmap, rect) ?: return
+
+            // استخدام piecePoints (قائمة Vec2) بدلاً من pieces (قائمة Piece)
+            // لأن computeShots تتوقع List<Vec2>
             val shots = BoardGeometry.computeShots(
                 striker = detected.striker,
-                targets = detected.pieces,
+                targets = detected.piecePoints,
                 maxResults = 4
             )
+
             mainHandler.post {
                 currentRenderer.strikerPos = detected.striker
-                currentRenderer.detectedPieces = detected.pieces
+                currentRenderer.detectedPieces = detected.pieces // الآن List<Piece>
                 currentRenderer.shots = shots
                 currentRenderer.invalidate()
             }
@@ -109,10 +116,8 @@ class OverlayService : Service() {
         val pixelStride = plane.pixelStride
         val rowStride = plane.rowStride
         val rowPadding = rowStride - pixelStride * width
-
         val buffer = plane.buffer
         buffer.rewind()
-
         val raw = Bitmap.createBitmap(width + rowPadding / pixelStride, height, Bitmap.Config.ARGB_8888)
         raw.copyPixelsFromBuffer(buffer)
         return if (rowPadding == 0) raw else {
@@ -128,8 +133,8 @@ class OverlayService : Service() {
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         )
         renderer = OverlayRenderer(this).apply {
@@ -204,6 +209,7 @@ class OverlayService : Service() {
                 else -> false
             }
         }
+
         bubbleView = bubble
         windowManager.addView(bubble, params)
     }
@@ -214,12 +220,13 @@ class OverlayService : Service() {
             panelView = null
             return
         }
+
         val currentRenderer = renderer ?: return
 
         fun refreshShots() {
             currentRenderer.shots = BoardGeometry.computeShots(
                 striker = currentRenderer.strikerPos,
-                targets = currentRenderer.detectedPieces.ifEmpty {
+                targets = currentRenderer.detectedPieces.map { it.pos }.ifEmpty {
                     listOf(Vec2(0.32f, 0.42f), Vec2(0.71f, 0.36f))
                 },
                 maxResults = 4
