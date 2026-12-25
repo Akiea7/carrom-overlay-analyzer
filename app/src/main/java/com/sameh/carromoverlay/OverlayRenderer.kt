@@ -11,7 +11,7 @@ import android.view.View
 class OverlayRenderer(context: Context) : View(context) {
     var boardRect = RectF(0.05f, 0.22f, 0.95f, 0.78f)
     var strikerPos = Vec2(0.5f, 0.82f)
-    var detectedPieces: List<Vec2> = emptyList()
+    var detectedPieces: List<Piece> = emptyList()
     var shots: List<ShotPath> = emptyList()
     var showGuides: Boolean = true
 
