@@ -79,10 +79,33 @@ class OverlayRenderer(context: Context) : View(context) {
             canvas.drawCircle(left + p.x * bw, top + p.y * bh, 18f, pocketPaint)
         }
 
-        // القطع المكتشفة
-        for (piece in detectedPieces) {
-            canvas.drawCircle(left + piece.x * bw, top + piece.y * bh, 12f, piecePaint)
-        }
+        // القطع المكتشفة — ملونة حسب النوع
+private val blackPiecePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = Color.argb(230, 168, 85, 247); style = Paint.Style.STROKE; strokeWidth = 3f
+}
+private val whitePiecePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = Color.argb(230, 255, 255, 255); style = Paint.Style.STROKE; strokeWidth = 3f
+}
+private val redPiecePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = Color.argb(230, 250, 80, 80); style = Paint.Style.STROKE; strokeWidth = 3f
+}
+private val strikerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = Color.argb(255, 0, 255, 120); style = Paint.Style.STROKE; strokeWidth = 5f
+}
+
+for (piece in detectedPieces) {
+    val px = left + piece.pos.x * bw
+    val py = top + piece.pos.y * bh
+    val paint = when (piece.color) {
+        PieceColor.BLACK -> blackPiecePaint
+        PieceColor.WHITE -> whitePiecePaint
+        PieceColor.RED -> redPiecePaint
+    }
+    canvas.drawCircle(px, py, 14f, paint)
+}
+
+// المضرب المكتشف — دائرة خضراء سميكة
+canvas.drawCircle(left + strikerPos.x * bw, top + strikerPos.y * bh, 20f, strikerPaint)
 
         // المسارات (مباشر متصل / ارتداد منقّط)
         for (shot in shots) {
