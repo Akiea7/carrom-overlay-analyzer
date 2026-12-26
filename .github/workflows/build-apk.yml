@@ -23,33 +23,58 @@ jobs:
           fi
           chmod +x gradlew
 
-      # ===== تحميل OpenCV SDK ونسخه إلى المشروع =====
-      - name: Setup OpenCV
+      # ===== تحميل OpenCV SDK 4.9.0 (هيكل معروف) =====
+      - name: Download OpenCV
         run: |
           cd /tmp
-          curl -sL -o opencv.zip "https://github.com/opencv/opencv/releases/download/4.10.0/opencv-4.10.0-android-sdk.zip"
+          curl -sL -o opencv.zip "https://github.com/opencv/opencv/releases/download/4.9.0/opencv-4.9.0-android-sdk.zip"
           unzip -q opencv.zip
-          SRC="/tmp/OpenCV-4.10.0-android/sdk"
+          echo "=== OpenCV structure ==="
+          find /tmp/OpenCV-4.9.0-android-sdk -type d -name "opencv" | head -5
+          ls -la /tmp/OpenCV-4.9.0-android-sdk/sdk/
+
+      - name: Setup OpenCV
+        run: |
+          SRC="/tmp/OpenCV-4.9.0-android-sdk/sdk"
           DEST="$GITHUB_WORKSPACE/app/src/main"
           
-          # نسخ كود OpenCV (Java) — المسار الصحيح
-          mkdir -p "$DEST/java/org"
-          cp -r "$SRC/java/src/org/opencv" "$DEST/java/org/"
+          # البحث عن مجلد java/src تلقائياً
+          JAVA_SRC=$(find "$SRC" -type d -path "*/java/src" | head -1)
+          if [ -z "$JAVA_SRC" ]; then
+            echo "ERROR: Could not find java/src directory"
+            find "$SRC" -type d | head -20
+            exit 1
+          fi
+          echo "Found Java source at: $JAVA_SRC"
           
-          # حذف ملفات الكاميرا التي تحتاج res (لا نستخدمها)
+          # نسخ كود OpenCV
+          mkdir -p "$DEST/java/org"
+          if [ -d "$JAVA_SRC/org/opencv" ]; then
+            cp -r "$JAVA_SRC/org/opencv" "$DEST/java/org/"
+          else
+            echo "ERROR: org/opencv not found in $JAVA_SRC"
+            ls -la "$JAVA_SRC"
+            exit 1
+          fi
+          
+          # حذف ملفات الكاميرا
           rm -f "$DEST/java/org/opencv/android/CameraBridgeViewBase.java"
           rm -f "$DEST/java/org/opencv/android/JavaCameraView.java"
           rm -f "$DEST/java/org/opencv/android/JavaCamera2View.java"
           rm -f "$DEST/java/org/opencv/android/NativeCameraView.java"
           
-          # نسخ المكتبات الأصلية (.so)
+          # نسخ المكتبات الأصلية
           mkdir -p "$DEST/jniLibs"
-          cp -r "$SRC/native/libs/arm64-v8a" "$DEST/jniLibs/"
-          cp -r "$SRC/native/libs/armeabi-v7a" "$DEST/jniLibs/"
+          if [ -d "$SRC/native/libs/arm64-v8a" ]; then
+            cp -r "$SRC/native/libs/arm64-v8a" "$DEST/jniLibs/"
+          fi
+          if [ -d "$SRC/native/libs/armeabi-v7a" ]; then
+            cp -r "$SRC/native/libs/armeabi-v7a" "$DEST/jniLibs/"
+          fi
           
-          echo "OpenCV ready:"
-          ls "$DEST/jniLibs/arm64-v8a" | head
-          ls "$DEST/java/org/opencv" | head
+          echo "=== OpenCV ready ==="
+          ls "$DEST/jniLibs/" 2>/dev/null || echo "No jniLibs"
+          ls "$DEST/java/org/opencv/" 2>/dev/null || echo "No java sources"
 
       - name: Build APK
         run: ./gradlew assembleDebug --no-daemon
