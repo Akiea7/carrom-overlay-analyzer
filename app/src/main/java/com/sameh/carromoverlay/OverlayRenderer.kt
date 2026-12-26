@@ -9,53 +9,46 @@ import android.graphics.RectF
 import android.view.View
 
 class OverlayRenderer(context: Context) : View(context) {
+
     var boardRect = RectF(0.05f, 0.22f, 0.95f, 0.78f)
     var strikerPos = Vec2(0.5f, 0.82f)
     var detectedPieces: List<Piece> = emptyList()
     var shots: List<ShotPath> = emptyList()
     var showGuides: Boolean = true
 
+    // ===== كل الـ Paints هنا (على مستوى الكلاس) — لا تنقلها داخل onDraw =====
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(190, 0, 229, 255)
-        style = Paint.Style.STROKE
-        strokeWidth = 4f
+        color = Color.argb(190, 0, 229, 255); style = Paint.Style.STROKE; strokeWidth = 4f
     }
-
     private val baselinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(140, 148, 163, 184)
-        style = Paint.Style.STROKE
-        strokeWidth = 2.5f
+        color = Color.argb(140, 148, 163, 184); style = Paint.Style.STROKE; strokeWidth = 2.5f
     }
-
     private val pocketPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(160, 255, 255, 255)
-        style = Paint.Style.STROKE
-        strokeWidth = 3f
+        color = Color.argb(160, 255, 255, 255); style = Paint.Style.STROKE; strokeWidth = 3f
     }
-
     private val directPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(235, 255, 215, 64)
-        style = Paint.Style.STROKE
-        strokeWidth = 5f
+        color = Color.argb(235, 255, 215, 64); style = Paint.Style.STROKE; strokeWidth = 5f
     }
-
     private val bankPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(220, 56, 189, 248)
-        style = Paint.Style.STROKE
-        strokeWidth = 4f
-        pathEffect = DashPathEffect(floatArrayOf(18f, 12f), 0f)
+        color = Color.argb(220, 56, 189, 248); style = Paint.Style.STROKE
+        strokeWidth = 4f; pathEffect = DashPathEffect(floatArrayOf(18f, 12f), 0f)
     }
-
     private val ghostPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(220, 251, 113, 133)
-        style = Paint.Style.STROKE
-        strokeWidth = 3.5f
+        color = Color.argb(220, 251, 113, 133); style = Paint.Style.STROKE; strokeWidth = 3.5f
     }
 
-    private val piecePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(200, 74, 222, 128)
-        style = Paint.Style.STROKE
-        strokeWidth = 3f
+    // ألوان القطع الجديدة (كما طلبت في المرحلة 1)
+    private val blackPiecePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(230, 168, 85, 247); style = Paint.Style.STROKE; strokeWidth = 3f
+    }
+    private val whitePiecePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(230, 255, 255, 255); style = Paint.Style.STROKE; strokeWidth = 3f
+    }
+    private val redPiecePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(230, 250, 80, 80); style = Paint.Style.STROKE; strokeWidth = 3f
+    }
+    private val strikerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(255, 0, 255, 120); style = Paint.Style.STROKE; strokeWidth = 5f
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -80,32 +73,19 @@ class OverlayRenderer(context: Context) : View(context) {
         }
 
         // القطع المكتشفة — ملونة حسب النوع
-private val blackPiecePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    color = Color.argb(230, 168, 85, 247); style = Paint.Style.STROKE; strokeWidth = 3f
-}
-private val whitePiecePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    color = Color.argb(230, 255, 255, 255); style = Paint.Style.STROKE; strokeWidth = 3f
-}
-private val redPiecePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    color = Color.argb(230, 250, 80, 80); style = Paint.Style.STROKE; strokeWidth = 3f
-}
-private val strikerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    color = Color.argb(255, 0, 255, 120); style = Paint.Style.STROKE; strokeWidth = 5f
-}
+        for (piece in detectedPieces) {
+            val px = left + piece.pos.x * bw
+            val py = top + piece.pos.y * bh   // ملاحظة: bh وليس bw (إصلاح خطأ المحور Y)
+            val paint = when (piece.color) {
+                PieceColor.BLACK -> blackPiecePaint
+                PieceColor.WHITE -> whitePiecePaint
+                PieceColor.RED -> redPiecePaint
+            }
+            canvas.drawCircle(px, py, 14f, paint)
+        }
 
-for (piece in detectedPieces) {
-    val px = left + piece.pos.x * bw
-    val py = top + piece.pos.y * bh
-    val paint = when (piece.color) {
-        PieceColor.BLACK -> blackPiecePaint
-        PieceColor.WHITE -> whitePiecePaint
-        PieceColor.RED -> redPiecePaint
-    }
-    canvas.drawCircle(px, py, 14f, paint)
-}
-
-// المضرب المكتشف — دائرة خضراء سميكة
-canvas.drawCircle(left + strikerPos.x * bw, top + strikerPos.y * bh, 20f, strikerPaint)
+        // المضرب المكتشف — دائرة خضراء سميكة
+        canvas.drawCircle(left + strikerPos.x * bw, top + strikerPos.y * bh, 20f, strikerPaint)
 
         // المسارات (مباشر متصل / ارتداد منقّط)
         for (shot in shots) {
@@ -113,7 +93,6 @@ canvas.drawCircle(left + strikerPos.x * bw, top + strikerPos.y * bh, 20f, strike
             val sy = top + shot.start.y * bh
             val px = left + shot.pocket.x * bw
             val py = top + shot.pocket.y * bh
-
             if (shot.kind == ShotKind.DIRECT) {
                 canvas.drawLine(sx, sy, px, py, directPaint)
                 shot.bounce?.let { b ->
