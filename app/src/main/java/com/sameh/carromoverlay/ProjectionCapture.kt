@@ -5,6 +5,7 @@ import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
 import android.media.projection.MediaProjection
+import android.view.Surface
 
 class ProjectionCapture(
     private val projection: MediaProjection,
@@ -27,6 +28,20 @@ class ProjectionCapture(
             null
         )
         reader.setOnImageAvailableListener({ ir -> onFrameReady(ir) }, null)
+    }
+
+    fun setSurface(surface: Surface?) {
+        virtualDisplay?.release()
+        virtualDisplay = projection.createVirtualDisplay(
+            "CarromCapture",
+            width,
+            height,
+            dpi,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            surface ?: reader.surface,
+            null,
+            null
+        )
     }
 
     fun stop() {
