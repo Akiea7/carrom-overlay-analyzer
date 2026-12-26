@@ -36,36 +36,22 @@ jobs:
           SIZE=$(stat -c%s opencv.zip)
           echo "Downloaded size: $SIZE bytes"
           if [ "$SIZE" -lt 100000000 ]; then
-            echo "ERROR: file too small, download failed"
-            head -c 500 opencv.zip
+            echo "ERROR: file too small"
             exit 1
           fi
           unzip -q opencv.zip
           SDK_DIR=$(find /tmp -maxdepth 3 -type d -name "sdk" | head -1)
           echo "SDK_DIR=$SDK_DIR"
-          if [ -z "$SDK_DIR" ]; then
-            echo "ERROR: sdk dir not found"
-            find /tmp -maxdepth 2 -type d
-            exit 1
-          fi
           DEST="$GITHUB_WORKSPACE/app/src/main"
           JAVA_SRC=$(find "$SDK_DIR" -maxdepth 3 -type d -path "*/java/src" | head -1)
-          echo "JAVA_SRC=$JAVA_SRC"
           mkdir -p "$DEST/java/org"
           cp -r "$JAVA_SRC/org/opencv" "$DEST/java/org/"
-          
-          # ===== حذف كل ملفات الكاميرا، مع الاحتفاظ بـ 3 ملفات أساسية فقط =====
           cd "$DEST/java/org/opencv/android"
           find . -type f ! -name "OpenCVLoader.java" ! -name "Utils.java" ! -name "StaticHelper.java" -delete
-          echo "=== Remaining files in android/ ==="
-          ls -la
-          
-          # نسخ المكتبات الأصلية .so
           mkdir -p "$DEST/jniLibs"
           cp -r "$SDK_DIR/native/libs/arm64-v8a" "$DEST/jniLibs/"
           cp -r "$SDK_DIR/native/libs/armeabi-v7a" "$DEST/jniLibs/"
-          
-          echo "=== Result ==="
+          echo "=== Done ==="
           ls "$DEST/jniLibs/arm64-v8a" | head
           ls "$DEST/java/org/opencv/android/"
 
