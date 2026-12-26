@@ -98,7 +98,6 @@ object BoardDetector {
     }
 
     private fun findCenters(mask: Mat, minArea: Double, maxArea: Double, minCirc: Double): List<Point> {
-        // ===== استخدام MatOfPoint (المتوقع من findContours) =====
         val contours = mutableListOf<MatOfPoint>()
         val hierarchy = Mat()
         Imgproc.findContours(mask, contours, hierarchy, Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_SIMPLE)
@@ -107,7 +106,6 @@ object BoardDetector {
         for (c in contours) {
             val area = Imgproc.contourArea(c)
             if (area < minArea || area > maxArea) continue
-            // ===== تحويل إلى MatOfPoint2f للدوال التي تحتاجها =====
             val c2f = MatOfPoint2f(*c.toArray())
             val per = Imgproc.arcLength(c2f, true)
             if (per < 1e-3) continue
