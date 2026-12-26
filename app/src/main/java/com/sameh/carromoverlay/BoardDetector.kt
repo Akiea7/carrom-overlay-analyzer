@@ -24,16 +24,12 @@ data class DetectedBoard(
 
 object BoardDetector {
 
-    // عتبات HSV (H:0-180 في OpenCV)
     private val strikerLower = Scalar(35.0, 80.0, 80.0)
     private val strikerUpper = Scalar(85.0, 255.0, 255.0)
-
     private val blackLower = Scalar(0.0, 0.0, 0.0)
     private val blackUpper = Scalar(180.0, 90.0, 70.0)
-
     private val whiteLower = Scalar(0.0, 0.0, 210.0)
     private val whiteUpper = Scalar(180.0, 40.0, 255.0)
-
     private val redLower1 = Scalar(0.0, 120.0, 80.0)
     private val redUpper1 = Scalar(10.0, 255.0, 255.0)
     private val redLower2 = Scalar(170.0, 120.0, 80.0)
@@ -55,7 +51,6 @@ object BoardDetector {
         val hsv = Mat()
         Imgproc.cvtColor(roi, hsv, Imgproc.COLOR_RGB2HSV)
         Imgproc.GaussianBlur(hsv, hsv, Size(5.0, 5.0), 0.0)
-
         val w = roi.width().toFloat()
         val h = roi.height().toFloat()
 
@@ -69,7 +64,6 @@ object BoardDetector {
         Core.bitwise_or(r1, r2, mRed)
         r1.release(); r2.release()
 
-        // تنقية الماسكات
         val kernel = Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(3.0, 3.0))
         for (m in listOf(mStriker, mBlack, mWhite, mRed)) {
             Imgproc.morphologyEx(m, m, Imgproc.MORPH_OPEN, kernel)
@@ -86,12 +80,10 @@ object BoardDetector {
         mStriker.release(); mBlack.release(); mWhite.release(); mRed.release()
 
         val striker = strikerPts.firstOrNull()?.let { Vec2(it.x / w, it.y / h) } ?: Vec2(0.5f, 0.85f)
-
         val pieces = mutableListOf<Piece>()
         pieces += blackPts.map { Piece(Vec2(it.x / w, it.y / h), PieceColor.BLACK) }
         pieces += whitePts.map { Piece(Vec2(it.x / w, it.y / h), PieceColor.WHITE) }
         pieces += redPts.map  { Piece(Vec2(it.x / w, it.y / h), PieceColor.RED) }
-
         val finalPieces = pieces.filter {
             kotlin.math.hypot(it.pos.x - striker.x, it.pos.y - striker.y) > 0.06f
         }.take(19)
@@ -100,7 +92,6 @@ object BoardDetector {
         return DetectedBoard(striker = striker, pieces = finalPieces)
     }
 
-    // كشف المراكز عبر Contours + فلترة الحجم والاستدارة (يزيل ضوضاء الخشب)
     private fun findCenters(mask: Mat, minArea: Double, maxArea: Double, minCirc: Double): List<Point> {
         val contours = mutableListOf<MatOfPoint>()
         val hierarchy = Mat()
