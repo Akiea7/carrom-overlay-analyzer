@@ -17,6 +17,12 @@ class OverlayRenderer(context: Context) : View(context) {
     var shots: List<ShotPath> = emptyList()
     var showGuides: Boolean = true
 
+    // ===== متغيرات المرحلة 3 (تتحكم بها القائمة العائمة) =====
+    var strongAim: Boolean = false        // التصويب القوي
+    var hideExpectedPath: Boolean = false // إخفاء المسار المتوقع
+    var myPieceColor: Int = -1            // -1=تلقائي, 0=أسود, 1=أبيض
+    var playerPosition: Int = -1          // -1=تلقائي, 0=بالأعلى, 1=بالأسفل
+
     // ---- إطار الرقعة والخطوط المرجعية ----
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(190, 0, 229, 255); style = Paint.Style.STROKE; strokeWidth = 4f
@@ -102,7 +108,7 @@ class OverlayRenderer(context: Context) : View(context) {
 
         // ---- رسم أفضل تسديدة بأسلوب الفيديو ----
         val best = shots.firstOrNull()
-        if (best != null) {
+        if (best != null && !hideExpectedPath) {
             val sx = left + best.start.x * bw
             val sy = top + best.start.y * bh
             val px = left + best.pocket.x * bw
@@ -110,11 +116,13 @@ class OverlayRenderer(context: Context) : View(context) {
             best.bounce?.let { b ->
                 val bx = left + b.x * bw
                 val by = top + b.y * bh
-                canvas.drawLine(sx, sy, bx, by, strikerShotPaint)   // المضرب -> التصادم (وردي)
-                canvas.drawLine(bx, by, px, py, ballPathPaint)      // التصادم -> الجيب (أخضر متقطع)
-                canvas.drawCircle(bx, by, 18f, targetRingPaint)     // حلقة صفراء حول الهدف
+                // عند التصويب القوي نجعل خط المضرب أسمك
+                strikerShotPaint.strokeWidth = if (strongAim) 9f else 6f
+                canvas.drawLine(sx, sy, bx, by, strikerShotPaint)
+                canvas.drawLine(bx, by, px, py, ballPathPaint)
+                canvas.drawCircle(bx, by, 18f, targetRingPaint)
             }
-            canvas.drawCircle(px, py, 22f, pocketRingPaint)         // حلقة خضراء حول الجيب
+            canvas.drawCircle(px, py, 22f, pocketRingPaint)
         }
 
         // ---- الـ HUD ----
