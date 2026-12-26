@@ -1,5 +1,6 @@
 package com.sameh.carromoverlay
 
+import kotlin.math.atan2
 import kotlin.math.hypot
 
 data class Vec2(val x: Float, val y: Float)
@@ -16,11 +17,15 @@ data class ShotPath(
     val bounce: Vec2?,
     val pocket: Vec2,
     val score: Float,
-    val kind: ShotKind = ShotKind.DIRECT
+    val kind: ShotKind = ShotKind.DIRECT,
+    val angleDeg: Float = 0f,
+    val confidencePct: Int = 0,
+    val pocketName: String = "",
+    val typeLabel: String = ""
 )
 
 object BoardGeometry {
-    // إحداثيات نسبية (0..1) للجيوب الستة داخل حدود الرقعة
+    // إحداثيات نسبية (0..1) للجيوب داخل حدود الرقعة
     val pockets = listOf(
         Vec2(0.06f, 0.06f), Vec2(0.50f, 0.05f), Vec2(0.94f, 0.06f),
         Vec2(0.06f, 0.94f), Vec2(0.50f, 0.95f), Vec2(0.94f, 0.94f)
@@ -58,13 +63,38 @@ object BoardGeometry {
         return Vec2(wallX, y)
     }
 
+    private fun pocketName(p: Vec2): String {
+        val top = p.y < 0.5f
+        val left = p.x < 0.33f
+        val right = p.x > 0.67f
+        return when {
+            top && left -> "العلوي الأيسر"
+            top && right -> "العلوي الأيمن"
+            top -> "العلوي الأوسط"
+            !top && left -> "السفلي الأيسر"
+            !top && right -> "السفلي الأيمن"
+            else -> "السفلي الأوسط"
+        }
+    }
+
+    private fun calcAngle(from: Vec2, to: Vec2): Float {
+        val dx = to.x - from.x
+        val dy = to.y - from.y
+        return Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
+    }
+
+    private fun calcConf(striker: Vec2, bounce: Vec2, pocket: Vec2): Int {
+        val d1 = hypot(bounce.x - striker.x, bounce.y - striker.y)
+        val d2 = hypot(pocket.x - bounce.x, pocket.y - bounce.y)
+        val total = d1 + d2
+        return (100f / (1f + total * 0.9f)).toInt().coerceIn(45, 97)
+    }
+
     fun computeShots(striker: Vec2, targets: List<Vec2>, maxResults: Int = 4): List<ShotPath> {
         val results = mutableListOf<ShotPath>()
-
         for (piece in targets) {
             for (pocket in pockets) {
                 val ghost = ghostBall(piece, pocket)
-
                 // 1) تسديد مباشر
                 val directDist = hypot(ghost.x - striker.x, ghost.y - striker.y)
                 results += ShotPath(
@@ -72,9 +102,12 @@ object BoardGeometry {
                     bounce = ghost,
                     pocket = pocket,
                     score = 1.15f / (directDist + 0.12f),
-                    kind = ShotKind.DIRECT
+                    kind = ShotKind.DIRECT,
+                    angleDeg = calcAngle(striker, ghost),
+                    confidencePct = calcConf(striker, ghost, pocket),
+                    pocketName = pocketName(pocket),
+                    typeLabel = "مباشر"
                 )
-
                 // 2) ارتداد عن الجدران (1-Bank)
                 for (bank in listOf(ShotKind.BANK_LEFT, ShotKind.BANK_RIGHT, ShotKind.BANK_TOP)) {
                     val mirroredGhost = reflectPoint(ghost, bank)
@@ -85,12 +118,15 @@ object BoardGeometry {
                         bounce = cushionPt,
                         pocket = pocket,
                         score = 0.72f / (bankDist + 0.25f),
-                        kind = bank
+                        kind = bank,
+                        angleDeg = calcAngle(striker, cushionPt),
+                        confidencePct = calcConf(striker, cushionPt, pocket),
+                        pocketName = pocketName(pocket),
+                        typeLabel = "عكس القطعة"
                     )
                 }
             }
         }
-
         return results.sortedByDescending { it.score }.take(maxResults)
     }
 }
