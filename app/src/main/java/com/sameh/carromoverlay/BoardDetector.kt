@@ -2,14 +2,6 @@ package com.sameh.carromoverlay
 
 import android.graphics.Bitmap
 import android.graphics.Color
-import org.opencv.android.Utils
-import org.opencv.core.Core
-import org.opencv.core.Mat
-import org.opencv.core.MatOfPoint
-import org.opencv.core.Point
-import org.opencv.core.Scalar
-import org.opencv.core.Size
-import org.opencv.imgproc.Imgproc
 
 enum class PieceColor { BLACK, WHITE, RED }
 
@@ -24,128 +16,101 @@ data class DetectedBoard(
 
 object BoardDetector {
 
-    // ===== عتبات HSV للقطع =====
-    private val strikerLower = Scalar(35.0, 100.0, 100.0)   // أخضر
-    private val strikerUpper = Scalar(85.0, 255.0, 255.0)
-
-    private val blackLower = Scalar(0.0, 0.0, 0.0)          // أسود
-    private val blackUpper = Scalar(180.0, 255.0, 60.0)
-
-    private val whiteLower = Scalar(0.0, 0.0, 200.0)        // أبيض
-    private val whiteUpper = Scalar(180.0, 30.0, 255.0)
-
-    private val redLower1 = Scalar(0.0, 150.0, 100.0)       // أحمر (نطاق 1)
-    private val redUpper1 = Scalar(10.0, 255.0, 255.0)
-    private val redLower2 = Scalar(170.0, 150.0, 100.0)     // أحمر (نطاق 2)
-    private val redUpper2 = Scalar(180.0, 255.0, 255.0)
-
     fun detect(frame: Bitmap, boardRect: android.graphics.RectF): DetectedBoard? {
-        // تحويل Bitmap إلى Mat
-        val srcMat = Mat()
-        Utils.bitmapToMat(frame, srcMat)
-        Imgproc.cvtColor(srcMat, srcMat, Imgproc.COLOR_RGBA2RGB)
-
-        // قص منطقة الرقعة
         val left = (frame.width * boardRect.left).toInt().coerceIn(0, frame.width - 1)
         val top = (frame.height * boardRect.top).toInt().coerceIn(0, frame.height - 1)
         val right = (frame.width * boardRect.right).toInt().coerceIn(left + 1, frame.width)
         val bottom = (frame.height * boardRect.bottom).toInt().coerceIn(top + 1, frame.height)
-        val roi = Mat(srcMat, org.opencv.core.Rect(left, top, right - left, bottom - top))
+        val w = right - left
+        val h = bottom - top
+        if (w < 40 || h < 40) return null
 
-        // تحويل إلى HSV
-        val hsvMat = Mat()
-        Imgproc.cvtColor(roi, hsvMat, Imgproc.COLOR_RGB2HSV)
+        val step = 2
+        val hsv = FloatArray(3)
 
-        // تطبيق فلاتر للضوضاء
-        val blurred = Mat()
-        Imgproc.GaussianBlur(hsvMat, blurred, Size(5.0, 5.0), 0.0)
+        val greenPts = mutableListOf<Vec2>()
+        val blackPts = mutableListOf<Vec2>()
+        val whitePts = mutableListOf<Vec2>()
+        val redPts = mutableListOf<Vec2>()
 
-        // كشف كل لون
-        val strikerMask = Mat()
-        Core.inRange(blurred, strikerLower, strikerUpper, strikerMask)
+        var y = top
+        while (y < bottom) {
+            var x = left
+            while (x < right) {
+                val c = frame.getPixel(x, y)
+                Color.colorToHSV(c, hsv)
+                val hue = hsv[0]
+                val sat = hsv[1]
+                val val_ = hsv[2]
+                val nx = (x - left).toFloat() / w
+                val ny = (y - top).toFloat() / h
 
-        val blackMask = Mat()
-        Core.inRange(blurred, blackLower, blackUpper, blackMask)
+                when {
+                    // المضرب الأخضر (مشبع)
+                    hue in 70f..160f && sat > 0.45f && val_ > 0.35f -> greenPts += Vec2(nx, ny)
+                    // الملكة الحمراء
+                    (hue < 15f || hue > 345f) && sat > 0.5f && val_ > 0.35f -> redPts += Vec2(nx, ny)
+                    // أسود نقي (أغمق من الظلال)
+                    val_ < 0.22f && sat < 0.4f -> blackPts += Vec2(nx, ny)
+                    // أبيض نقي (أفتح من الخشب)
+                    val_ > 0.82f && sat < 0.18f -> whitePts += Vec2(nx, ny)
+                }
+                x += step
+            }
+            y += step
+        }
 
-        val whiteMask = Mat()
-        Core.inRange(blurred, whiteLower, whiteUpper, whiteMask)
+        // تجميع + فلترة ذكية (حجم + استدارة + كثافة)
+        fun findBlobs(pts: List<Vec2>, minCount: Int, maxCount: Int, minDist: Float): List<Vec2> {
+            val centers = mutableListOf<FloatArray>() // x,y,count,minX,maxX,minY,maxY
+            for (pt in pts) {
+                var idx = -1
+                for (i in centers.indices) {
+                    if (kotlin.math.hypot(centers[i][0] - pt.x, centers[i][1] - pt.y) < minDist) {
+                        idx = i; break
+                    }
+                }
+                if (idx == -1) {
+                    centers.add(floatArrayOf(pt.x, pt.y, 1f, pt.x, pt.x, pt.y, pt.y))
+                } else {
+                    val c = centers[idx]
+                    c[0] = (c[0] * c[2] + pt.x) / (c[2] + 1f)
+                    c[1] = (c[1] * c[2] + pt.y) / (c[2] + 1f)
+                    c[2] += 1f
+                    c[3] = minOf(c[3], pt.x); c[4] = maxOf(c[4], pt.x)
+                    c[5] = minOf(c[5], pt.y); c[6] = maxOf(c[6], pt.y)
+                }
+            }
+            return centers.filter { c ->
+                val count = c[2]
+                if (count < minCount || count > maxCount) return@filter false
+                val bw = c[4] - c[3]
+                val bh = c[6] - c[5]
+                if (bw <= 0f || bh <= 0f) return@filter false
+                val aspect = bw / bh
+                if (aspect < 0.6f || aspect > 1.6f) return@filter false  // ليست دائرية
+                val density = count / (bw * bh)
+                density > 0.5f  // الدائرة الكاملة ~0.78، الخطوط الرفيعة أقل
+            }.map { Vec2(it[0], it[1]) }
+        }
 
-        val redMask1 = Mat()
-        val redMask2 = Mat()
-        Core.inRange(blurred, redLower1, redUpper1, redMask1)
-        Core.inRange(blurred, redLower2, redUpper2, redMask2)
-        val redMask = Mat()
-        Core.bitwise_or(redMask1, redMask2, redMask)
+        val greenBlobs = findBlobs(greenPts, 20, 400, 0.04f)
+        val blackBlobs = findBlobs(blackPts, 15, 300, 0.035f)
+        val whiteBlobs = findBlobs(whitePts, 15, 300, 0.035f)
+        val redBlobs  = findBlobs(redPts,  10, 200, 0.035f)
 
-        // كشف الدوائر باستخدام HoughCircles
-        val strikerCircles = detectCircles(strikerMask, roi, minRadius = 15, maxRadius = 25)
-        val blackCircles = detectCircles(blackMask, roi, minRadius = 12, maxRadius = 20)
-        val whiteCircles = detectCircles(whiteMask, roi, minRadius = 12, maxRadius = 20)
-        val redCircles = detectCircles(redMask, roi, minRadius = 12, maxRadius = 20)
-
-        // تحويل الإحداثيات إلى نسبية (0..1)
-        val w = roi.width().toFloat()
-        val h = roi.height().toFloat()
-
-        fun toVec2(p: Point) = Vec2((p.x / w).coerceIn(0f, 1f), (p.y / h).coerceIn(0f, 1f))
-
-        val striker = strikerCircles.firstOrNull()?.let { toVec2(it) } ?: Vec2(0.5f, 0.85f)
+        val striker = greenBlobs.firstOrNull() ?: Vec2(0.5f, 0.85f)
 
         val pieces = mutableListOf<Piece>()
-        pieces += blackCircles.map { Piece(toVec2(it), PieceColor.BLACK) }
-        pieces += whiteCircles.map { Piece(toVec2(it), PieceColor.WHITE) }
-        pieces += redCircles.map { Piece(toVec2(it), PieceColor.RED) }
+        pieces += blackBlobs.map { Piece(it, PieceColor.BLACK) }
+        pieces += whiteBlobs.map { Piece(it, PieceColor.WHITE) }
+        pieces += redBlobs.map  { Piece(it, PieceColor.RED) }
 
-        // إزالة القطع القريبة من المضرب
         val finalPieces = pieces.filter {
             kotlin.math.hypot(it.pos.x - striker.x, it.pos.y - striker.y) > 0.06f
         }.take(19)
 
-        // تنظيف الذاكرة
-        srcMat.release()
-        roi.release()
-        hsvMat.release()
-        blurred.release()
-        strikerMask.release()
-        blackMask.release()
-        whiteMask.release()
-        redMask1.release()
-        redMask2.release()
-        redMask.release()
-
-        if (finalPieces.isEmpty() && strikerCircles.isEmpty()) return null
-
+        if (finalPieces.isEmpty() && greenBlobs.isEmpty()) return null
         return DetectedBoard(striker = striker, pieces = finalPieces)
-    }
-
-    private fun detectCircles(mask: Mat, roi: Mat, minRadius: Int, maxRadius: Int): List<Point> {
-        val circles = Mat()
-        val gray = Mat()
-        Imgproc.cvtColor(roi, gray, Imgproc.COLOR_RGB2GRAY)
-
-        Imgproc.HoughCircles(
-            gray,
-            circles,
-            Imgproc.HOUGH_GRADIENT,
-            1.0,           // dp
-            20.0,          // minDist بين الدوائر
-            100.0,         // param1 (Canny threshold)
-            30.0,          // param2 (accumulator threshold)
-            minRadius,
-            maxRadius
-        )
-
-        val result = mutableListOf<Point>()
-        if (circles.cols() > 0) {
-            for (i in 0 until circles.cols()) {
-                val x = circles.get(0, i)[0].toFloat()
-                val y = circles.get(0, i)[1].toFloat()
-                result.add(Point(x.toDouble(), y.toDouble()))
-            }
-        }
-
-        circles.release()
-        gray.release()
-        return result
     }
 }
