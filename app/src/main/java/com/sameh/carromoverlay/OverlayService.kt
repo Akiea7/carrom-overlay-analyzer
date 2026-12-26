@@ -10,6 +10,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.RectF
+import android.graphics.drawable.GradientDrawable
 import android.media.Image
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -26,6 +27,8 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 
 class OverlayService : Service() {
 
@@ -42,6 +45,8 @@ class OverlayService : Service() {
     private var lastDetectMs = 0L
     @Volatile
     private var isDetecting = false
+    @Volatile
+    private var analysisRunning = true
 
     override fun onCreate() {
         super.onCreate()
@@ -61,7 +66,7 @@ class OverlayService : Service() {
             capture = ProjectionCapture(projection).also { cap ->
                 cap.start { reader ->
                     val now = SystemClock.elapsedRealtime()
-                    if (isDetecting || now - lastDetectMs < 350L) {
+                    if (!analysisRunning || isDetecting || now - lastDetectMs < 350L) {
                         reader.acquireLatestImage()?.close()
                         return@start
                     }
@@ -69,12 +74,7 @@ class OverlayService : Service() {
                     lastDetectMs = now
                     isDetecting = true
                     workerHandler.post {
-                        try {
-                            processFrame(image)
-                        } finally {
-                            image.close()
-                            isDetecting = false
-                        }
+                        try { processFrame(image) } finally { image.close(); isDetecting = false }
                     }
                 }
             }
@@ -86,21 +86,25 @@ class OverlayService : Service() {
         val currentRenderer = renderer ?: return
         val rect = RectF(currentRenderer.boardRect)
         val bitmap = imageToBitmap(image) ?: return
-
         try {
             val detected = BoardDetector.detect(bitmap, rect) ?: return
 
-            // استخدام piecePoints (قائمة Vec2) بدلاً من pieces (قائمة Piece)
-            // لأن computeShots تتوقع List<Vec2>
+            // فلترة القطع حسب "لون قطعك"
+            var pieces = detected.pieces
+            when (currentRenderer.myPieceColor) {
+                0 -> pieces = pieces.filter { it.color == PieceColor.BLACK }
+                1 -> pieces = pieces.filter { it.color == PieceColor.WHITE }
+            }
+
             val shots = BoardGeometry.computeShots(
                 striker = detected.striker,
-                targets = detected.piecePoints,
+                targets = pieces.map { it.pos },
                 maxResults = 4
             )
 
             mainHandler.post {
                 currentRenderer.strikerPos = detected.striker
-                currentRenderer.detectedPieces = detected.pieces // الآن List<Piece>
+                currentRenderer.detectedPieces = pieces
                 currentRenderer.shots = shots
                 currentRenderer.invalidate()
             }
@@ -149,28 +153,30 @@ class OverlayService : Service() {
 
     private fun addFloatingBubble() {
         val params = WindowManager.LayoutParams(
-            140,
-            140,
+            dp(56f), dp(56f),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 40
-            y = 300
+            x = dp(12f); y = dp(120f)
         }
 
         val bubble = ImageView(this).apply {
             setImageResource(android.R.drawable.ic_menu_compass)
-            setBackgroundColor(0xCC111827.toInt())
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0xFF1A0A2E.toInt())
+                setStroke(dp(2f), 0xFFA855F7.toInt())
+            }
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(12f), dp(12f), dp(12f), dp(12f))
+            setColorFilter(0xFFD8B4FE.toInt())
         }
 
         val longPressTimeout = ViewConfiguration.getLongPressTimeout().toLong()
         var longPressTriggered = false
-        val longPressRunnable = Runnable {
-            longPressTriggered = true
-            toggleCalibrationPanel()
-        }
+        val longPressRunnable = Runnable { longPressTriggered = true; toggleCalibrationPanel() }
 
         var startX = 0; var startY = 0; var touchX = 0f; var touchY = 0f
         bubble.setOnTouchListener { _, event ->
@@ -183,13 +189,9 @@ class OverlayService : Service() {
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = event.rawX - touchX
-                    val dy = event.rawY - touchY
-                    if (kotlin.math.hypot(dx, dy) > 15f) {
-                        mainHandler.removeCallbacks(longPressRunnable)
-                    }
-                    params.x = startX + dx.toInt()
-                    params.y = startY + dy.toInt()
+                    val dx = event.rawX - touchX; val dy = event.rawY - touchY
+                    if (kotlin.math.hypot(dx, dy) > 15f) mainHandler.removeCallbacks(longPressRunnable)
+                    params.x = startX + dx.toInt(); params.y = startY + dy.toInt()
                     windowManager.updateViewLayout(bubble, params)
                     true
                 }
@@ -197,12 +199,7 @@ class OverlayService : Service() {
                     mainHandler.removeCallbacks(longPressRunnable)
                     if (!longPressTriggered && event.action == MotionEvent.ACTION_UP) {
                         val moved = kotlin.math.hypot(event.rawX - touchX, event.rawY - touchY)
-                        if (moved < 15f) {
-                            renderer?.let {
-                                it.showGuides = !it.showGuides
-                                it.invalidate()
-                            }
-                        }
+                        if (moved < 15f) toggleCalibrationPanel()
                     }
                     true
                 }
@@ -214,84 +211,122 @@ class OverlayService : Service() {
         windowManager.addView(bubble, params)
     }
 
-    private fun toggleCalibrationPanel() {
-        if (panelView != null) {
-            windowManager.removeView(panelView)
-            panelView = null
-            return
-        }
+    // ===== أدوات اللوحة النيون =====
+    private fun dp(v: Float) = (v * resources.displayMetrics.density).toInt()
 
-        val currentRenderer = renderer ?: return
+    private fun neonBg(active: Boolean): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dp(14f).toFloat()
+        setColor(if (active) 0xFF3B1A6E.toInt() else 0xFF160A2B.toInt())
+        setStroke(dp(2f), if (active) 0xFF22C55E.toInt() else 0xFFA855F7.toInt())
+    }
 
-        fun refreshShots() {
-            currentRenderer.shots = BoardGeometry.computeShots(
-                striker = currentRenderer.strikerPos,
-                targets = currentRenderer.detectedPieces.map { it.pos }.ifEmpty {
-                    listOf(Vec2(0.32f, 0.42f), Vec2(0.71f, 0.36f))
-                },
-                maxResults = 4
-            )
-            currentRenderer.invalidate()
-        }
-
-        fun makeBtn(label: String, onClick: () -> Unit) = Button(this).apply {
+    private fun makeNeonButton(label: String, active: Boolean = false, onClick: () -> Unit): Button =
+        Button(this).apply {
             text = label
-            textSize = 11f
+            textSize = 13f
             setTextColor(Color.WHITE)
-            setBackgroundColor(0xFF1F2937.toInt())
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            isAllCaps = false
+            background = neonBg(active)
+            setPadding(dp(14f), dp(10f), dp(14f), dp(10f))
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            lp.setMargins(0, dp(5f), 0, dp(5f))
+            layoutParams = lp
             setOnClickListener { onClick() }
         }
 
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(0xDD0F172A.toInt())
-            setPadding(8, 6, 8, 6)
-            addView(makeBtn("▲") {
-                currentRenderer.boardRect.offset(0f, -0.02f)
-                refreshShots()
-            })
-            addView(makeBtn("▼") {
-                currentRenderer.boardRect.offset(0f, 0.02f)
-                refreshShots()
-            })
-            addView(makeBtn("+") {
-                currentRenderer.boardRect.inset(-0.02f, -0.02f)
-                refreshShots()
-            })
-            addView(makeBtn("-") {
-                currentRenderer.boardRect.inset(0.02f, 0.02f)
-                refreshShots()
-            })
-            addView(makeBtn("◀") {
-                currentRenderer.strikerPos = Vec2(
-                    (currentRenderer.strikerPos.x - 0.05f).coerceIn(0.18f, 0.82f),
-                    currentRenderer.strikerPos.y
-                )
-                refreshShots()
-            })
-            addView(makeBtn("▶") {
-                currentRenderer.strikerPos = Vec2(
-                    (currentRenderer.strikerPos.x + 0.05f).coerceIn(0.18f, 0.82f),
-                    currentRenderer.strikerPos.y
-                )
-                refreshShots()
-            })
-            addView(makeBtn("✕") { toggleCalibrationPanel() })
+    private fun toggleCalibrationPanel() {
+        if (panelView != null) { removePanel(); return }
+        buildPanel()
+    }
+
+    private fun removePanel() {
+        panelView?.let { windowManager.removeView(it) }
+        panelView = null
+    }
+
+    private fun rebuildPanel() { removePanel(); buildPanel() }
+
+    private fun buildPanel() {
+        val r = renderer ?: return
+
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14f), dp(14f), dp(14f), dp(14f))
+        }
+
+        column.addView(TextView(this).apply {
+            text = "👑 المستفز"
+            textSize = 22f
+            setTextColor(0xFFD8B4FE.toInt())
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(4f))
+        })
+        column.addView(TextView(this).apply {
+            text = "محلل لوحة الكاروم وتوقع مسارات الضربات"
+            textSize = 11f
+            setTextColor(0xFF9CA3AF.toInt())
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(10f))
+        })
+
+        column.addView(makeNeonButton(if (analysisRunning) "⏸ إيقاف التحليل" else "▶ تشغيل التحليل", analysisRunning) {
+            analysisRunning = !analysisRunning; rebuildPanel()
+        })
+        column.addView(makeNeonButton(if (r.strongAim) "⚡ التصويب القوي: مفعل" else "⚡ التصويب القوي: متوقف", r.strongAim) {
+            r.strongAim = !r.strongAim; r.invalidate(); rebuildPanel()
+        })
+        column.addView(makeNeonButton(if (r.hideExpectedPath) "👁 إظهار المسار المتوقع" else "👁 إخفاء المسار المتوقع", r.hideExpectedPath) {
+            r.hideExpectedPath = !r.hideExpectedPath; r.invalidate(); rebuildPanel()
+        })
+        column.addView(makeNeonButton("⬆ موقع اللاعب: بالأعلى", r.playerPosition == 0) {
+            r.playerPosition = 0; r.strikerPos = Vec2(r.strikerPos.x, 0.82f); r.invalidate(); rebuildPanel()
+        })
+        column.addView(makeNeonButton("⬇ موقع اللاعب: بالأسفل", r.playerPosition == 1) {
+            r.playerPosition = 1; r.strikerPos = Vec2(r.strikerPos.x, 0.18f); r.invalidate(); rebuildPanel()
+        })
+        column.addView(makeNeonButton("⚫ قطعك: أسود", r.myPieceColor == 0) {
+            r.myPieceColor = 0; rebuildPanel()
+        })
+        column.addView(makeNeonButton("⚪ قطعك: أبيض", r.myPieceColor == 1) {
+            r.myPieceColor = 1; rebuildPanel()
+        })
+        column.addView(makeNeonButton("🎨 تلقائي", r.myPieceColor == -1) {
+            r.myPieceColor = -1; rebuildPanel()
+        })
+        column.addView(makeNeonButton("🙈 إخفاء الأيقونة") {
+            bubbleView?.visibility = View.INVISIBLE; rebuildPanel()
+        })
+        column.addView(makeNeonButton("✕ إغلاق اللوحة") { removePanel() })
+
+        val scroll = ScrollView(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(20f).toFloat()
+                setColor(0xF00A0614.toInt())
+                setStroke(dp(2f), 0xFFA855F7.toInt())
+            }
+            addView(column)
         }
 
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            dp(300f),
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = 140
+            y = dp(50f)
         }
 
-        panelView = bar
-        windowManager.addView(bar, params)
+        panelView = scroll
+        windowManager.addView(scroll, params)
     }
 
     private fun buildNotification(): Notification {
@@ -301,7 +336,7 @@ class OverlayService : Service() {
             getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
         }
         return Notification.Builder(this, channelId)
-            .setContentTitle("Carrom Overlay Active")
+            .setContentTitle("المستفز — التراكب نشط")
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .build()
     }
