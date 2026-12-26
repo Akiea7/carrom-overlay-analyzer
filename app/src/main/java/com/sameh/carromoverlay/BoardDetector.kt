@@ -2,6 +2,14 @@ package com.sameh.carromoverlay
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import org.opencv.android.Utils
+import org.opencv.core.Core
+import org.opencv.core.Mat
+import org.opencv.core.MatOfPoint
+import org.opencv.core.Point
+import org.opencv.core.Scalar
+import org.opencv.core.Size
+import org.opencv.imgproc.Imgproc
 
 enum class PieceColor { BLACK, WHITE, RED }
 
@@ -16,132 +24,128 @@ data class DetectedBoard(
 
 object BoardDetector {
 
-    // ===== عتبات HSV دقيقة جداً =====
-    
-    // المضرب الأخضر: نطاق ضيق
-    private const val STRIKER_HUE_MIN = 80f
-    private const val STRIKER_HUE_MAX = 160f
-    private const val STRIKER_SAT_MIN = 0.50f  // تشبع عالٍ
-    private const val STRIKER_VAL_MIN = 0.40f
+    // ===== عتبات HSV للقطع =====
+    private val strikerLower = Scalar(35.0, 100.0, 100.0)   // أخضر
+    private val strikerUpper = Scalar(85.0, 255.0, 255.0)
 
-    // القطع السوداء: ضيقة جداً
-    private const val BLACK_VAL_MAX = 0.25f  // أغمق
-    private const val BLACK_SAT_MAX = 0.30f  // تشبع منخفض (أسود حقيقي)
+    private val blackLower = Scalar(0.0, 0.0, 0.0)          // أسود
+    private val blackUpper = Scalar(180.0, 255.0, 60.0)
 
-    // القطع البيضاء: ضيقة
-    private const val WHITE_VAL_MIN = 0.75f  // أفتح
-    private const val WHITE_SAT_MAX = 0.20f  // تشبع منخفض جداً
+    private val whiteLower = Scalar(0.0, 0.0, 200.0)        // أبيض
+    private val whiteUpper = Scalar(180.0, 30.0, 255.0)
 
-    // الملكة الحمراء
-    private const val RED_HUE_MIN_1 = 0f
-    private const val RED_HUE_MAX_1 = 15f
-    private const val RED_HUE_MIN_2 = 345f
-    private const val RED_HUE_MAX_2 = 360f
-    private const val RED_SAT_MIN = 0.60f  // تشبع عالٍ
-    private const val RED_VAL_MIN = 0.40f
+    private val redLower1 = Scalar(0.0, 150.0, 100.0)       // أحمر (نطاق 1)
+    private val redUpper1 = Scalar(10.0, 255.0, 255.0)
+    private val redLower2 = Scalar(170.0, 150.0, 100.0)     // أحمر (نطاق 2)
+    private val redUpper2 = Scalar(180.0, 255.0, 255.0)
 
     fun detect(frame: Bitmap, boardRect: android.graphics.RectF): DetectedBoard? {
+        // تحويل Bitmap إلى Mat
+        val srcMat = Mat()
+        Utils.bitmapToMat(frame, srcMat)
+        Imgproc.cvtColor(srcMat, srcMat, Imgproc.COLOR_RGBA2RGB)
+
+        // قص منطقة الرقعة
         val left = (frame.width * boardRect.left).toInt().coerceIn(0, frame.width - 1)
         val top = (frame.height * boardRect.top).toInt().coerceIn(0, frame.height - 1)
         val right = (frame.width * boardRect.right).toInt().coerceIn(left + 1, frame.width)
         val bottom = (frame.height * boardRect.bottom).toInt().coerceIn(top + 1, frame.height)
-        val w = right - left
-        val h = bottom - top
-        if (w < 40 || h < 40) return null
+        val roi = Mat(srcMat, org.opencv.core.Rect(left, top, right - left, bottom - top))
 
-        val step = 2  // أدق
-        val hsv = FloatArray(3)
+        // تحويل إلى HSV
+        val hsvMat = Mat()
+        Imgproc.cvtColor(roi, hsvMat, Imgproc.COLOR_RGB2HSV)
 
-        val strikerPts = mutableListOf<Vec2>()
-        val blackPts = mutableListOf<Vec2>()
-        val whitePts = mutableListOf<Vec2>()
-        val redPts = mutableListOf<Vec2>()
+        // تطبيق فلاتر للضوضاء
+        val blurred = Mat()
+        Imgproc.GaussianBlur(hsvMat, blurred, Size(5.0, 5.0), 0.0)
 
-        // هامش داخلي لتجنب الحواف
-        val marginX = (w * 0.08f).toInt()
-        val marginY = (h * 0.08f).toInt()
+        // كشف كل لون
+        val strikerMask = Mat()
+        Core.inRange(blurred, strikerLower, strikerUpper, strikerMask)
 
-        var y = top + marginY
-        while (y < bottom - marginY) {
-            var x = left + marginX
-            while (x < right - marginX) {
-                val c = frame.getPixel(x, y)
-                Color.colorToHSV(c, hsv)
-                val hue = hsv[0]
-                val sat = hsv[1]
-                val val_ = hsv[2]
+        val blackMask = Mat()
+        Core.inRange(blurred, blackLower, blackUpper, blackMask)
 
-                val nx = (x - left).toFloat() / w
-                val ny = (y - top).toFloat() / h
+        val whiteMask = Mat()
+        Core.inRange(blurred, whiteLower, whiteUpper, whiteMask)
 
-                when {
-                    // المضرب الأخضر
-                    hue in STRIKER_HUE_MIN..STRIKER_HUE_MAX &&
-                        sat > STRIKER_SAT_MIN && val_ > STRIKER_VAL_MIN ->
-                        strikerPts += Vec2(nx, ny)
+        val redMask1 = Mat()
+        val redMask2 = Mat()
+        Core.inRange(blurred, redLower1, redUpper1, redMask1)
+        Core.inRange(blurred, redLower2, redUpper2, redMask2)
+        val redMask = Mat()
+        Core.bitwise_or(redMask1, redMask2, redMask)
 
-                    // الملكة الحمراء
-                    (hue in RED_HUE_MIN_1..RED_HUE_MAX_1 || hue in RED_HUE_MIN_2..RED_HUE_MAX_2) &&
-                        sat > RED_SAT_MIN && val_ > RED_VAL_MIN ->
-                        redPts += Vec2(nx, ny)
+        // كشف الدوائر باستخدام HoughCircles
+        val strikerCircles = detectCircles(strikerMask, roi, minRadius = 15, maxRadius = 25)
+        val blackCircles = detectCircles(blackMask, roi, minRadius = 12, maxRadius = 20)
+        val whiteCircles = detectCircles(whiteMask, roi, minRadius = 12, maxRadius = 20)
+        val redCircles = detectCircles(redMask, roi, minRadius = 12, maxRadius = 20)
 
-                    // القطع السوداء (ضيقة جداً)
-                    val_ < BLACK_VAL_MAX && sat < BLACK_SAT_MAX ->
-                        blackPts += Vec2(nx, ny)
+        // تحويل الإحداثيات إلى نسبية (0..1)
+        val w = roi.width().toFloat()
+        val h = roi.height().toFloat()
 
-                    // القطع البيضاء (ضيقة جداً)
-                    val_ > WHITE_VAL_MIN && sat < WHITE_SAT_MAX ->
-                        whitePts += Vec2(nx, ny)
-                }
-                x += step
-            }
-            y += step
-        }
+        fun toVec2(p: Point) = Vec2((p.x / w).coerceIn(0f, 1f), (p.y / h).coerceIn(0f, 1f))
 
-        // تجميع متقدم مع فحص الحجم
-        fun cluster(pts: List<Vec2>, minDist: Float, minSize: Int): List<Vec2> {
-            val out = mutableListOf<Vec2>()
-            val sums = mutableListOf<FloatArray>()
-            for (pt in pts) {
-                var idx = -1
-                for (i in out.indices) {
-                    if (kotlin.math.hypot(out[i].x - pt.x, out[i].y - pt.y) < minDist) {
-                        idx = i; break
-                    }
-                }
-                if (idx == -1) {
-                    out += pt
-                    sums.add(floatArrayOf(pt.x, pt.y, 1f))
-                } else {
-                    sums[idx][0] += pt.x
-                    sums[idx][1] += pt.y
-                    sums[idx][2] += 1f
-                    out[idx] = Vec2(sums[idx][0] / sums[idx][2], sums[idx][1] / sums[idx][2])
-                }
-            }
-            return out.filterIndexed { i, _ -> sums[i][2] >= minSize }
-        }
-
-        val strikerCluster = cluster(strikerPts, 0.05f, 15)  // يحتاج 15 نقطة على الأقل
-        val blackCluster = cluster(blackPts, 0.04f, 10)      // يحتاج 10 نقاط
-        val whiteCluster = cluster(whitePts, 0.04f, 10)
-        val redCluster = cluster(redPts, 0.04f, 8)
-
-        // المضرب = أكبر تجمع أخضر
-        val striker = strikerCluster.firstOrNull() ?: Vec2(0.5f, 0.85f)
+        val striker = strikerCircles.firstOrNull()?.let { toVec2(it) } ?: Vec2(0.5f, 0.85f)
 
         val pieces = mutableListOf<Piece>()
-        pieces += blackCluster.map { Piece(it, PieceColor.BLACK) }
-        pieces += whiteCluster.map { Piece(it, PieceColor.WHITE) }
-        pieces += redCluster.map { Piece(it, PieceColor.RED) }
+        pieces += blackCircles.map { Piece(toVec2(it), PieceColor.BLACK) }
+        pieces += whiteCircles.map { Piece(toVec2(it), PieceColor.WHITE) }
+        pieces += redCircles.map { Piece(toVec2(it), PieceColor.RED) }
 
-        // إزالة القطع القريبة جداً من المضرب
+        // إزالة القطع القريبة من المضرب
         val finalPieces = pieces.filter {
             kotlin.math.hypot(it.pos.x - striker.x, it.pos.y - striker.y) > 0.06f
         }.take(19)
 
-        if (finalPieces.isEmpty() && strikerCluster.isEmpty()) return null
+        // تنظيف الذاكرة
+        srcMat.release()
+        roi.release()
+        hsvMat.release()
+        blurred.release()
+        strikerMask.release()
+        blackMask.release()
+        whiteMask.release()
+        redMask1.release()
+        redMask2.release()
+        redMask.release()
+
+        if (finalPieces.isEmpty() && strikerCircles.isEmpty()) return null
 
         return DetectedBoard(striker = striker, pieces = finalPieces)
+    }
+
+    private fun detectCircles(mask: Mat, roi: Mat, minRadius: Int, maxRadius: Int): List<Point> {
+        val circles = Mat()
+        val gray = Mat()
+        Imgproc.cvtColor(roi, gray, Imgproc.COLOR_RGB2GRAY)
+
+        Imgproc.HoughCircles(
+            gray,
+            circles,
+            Imgproc.HOUGH_GRADIENT,
+            1.0,           // dp
+            20.0,          // minDist بين الدوائر
+            100.0,         // param1 (Canny threshold)
+            30.0,          // param2 (accumulator threshold)
+            minRadius,
+            maxRadius
+        )
+
+        val result = mutableListOf<Point>()
+        if (circles.cols() > 0) {
+            for (i in 0 until circles.cols()) {
+                val x = circles.get(0, i)[0].toFloat()
+                val y = circles.get(0, i)[1].toFloat()
+                result.add(Point(x.toDouble(), y.toDouble()))
+            }
+        }
+
+        circles.release()
+        gray.release()
+        return result
     }
 }
