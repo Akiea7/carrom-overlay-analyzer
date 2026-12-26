@@ -23,58 +23,53 @@ jobs:
           fi
           chmod +x gradlew
 
-      # ===== تحميل OpenCV SDK 4.9.0 (هيكل معروف) =====
-      - name: Download OpenCV
-        run: |
-          cd /tmp
-          curl -sL -o opencv.zip "https://github.com/opencv/opencv/releases/download/4.9.0/opencv-4.9.0-android-sdk.zip"
-          unzip -q opencv.zip
-          echo "=== OpenCV structure ==="
-          find /tmp/OpenCV-4.9.0-android-sdk -type d -name "opencv" | head -5
-          ls -la /tmp/OpenCV-4.9.0-android-sdk/sdk/
-
+      # ===== تحميل OpenCV SDK 4.9.0 بشكل موثوق =====
       - name: Setup OpenCV
         run: |
-          SRC="/tmp/OpenCV-4.9.0-android-sdk/sdk"
+          set -e
+          sudo apt-get update && sudo apt-get install -y unzip
+          cd /tmp
+          echo "Downloading OpenCV SDK (242MB)..."
+          curl -fL --retry 5 --retry-delay 10 --retry-all-errors \
+            -A "Mozilla/5.0 (X11; Linux x86_64)" \
+            -o opencv.zip \
+            "https://github.com/opencv/opencv/releases/download/4.9.0/opencv-4.9.0-android-sdk.zip"
+          SIZE=$(stat -c%s opencv.zip)
+          echo "Downloaded size: $SIZE bytes"
+          if [ "$SIZE" -lt 100000000 ]; then
+            echo "ERROR: file too small, download failed"
+            head -c 500 opencv.zip
+            exit 1
+          fi
+          unzip -q opencv.zip
+          echo "=== /tmp contents ==="
+          ls /tmp | grep -i opencv
+          # البحث عن مجلد sdk ديناميكياً بغض النظر عن اسم المجلد الأب
+          SDK_DIR=$(find /tmp -maxdepth 3 -type d -name "sdk" | head -1)
+          echo "SDK_DIR=$SDK_DIR"
+          if [ -z "$SDK_DIR" ]; then
+            echo "ERROR: sdk dir not found"
+            find /tmp -maxdepth 2 -type d
+            exit 1
+          fi
           DEST="$GITHUB_WORKSPACE/app/src/main"
-          
-          # البحث عن مجلد java/src تلقائياً
-          JAVA_SRC=$(find "$SRC" -type d -path "*/java/src" | head -1)
-          if [ -z "$JAVA_SRC" ]; then
-            echo "ERROR: Could not find java/src directory"
-            find "$SRC" -type d | head -20
-            exit 1
-          fi
-          echo "Found Java source at: $JAVA_SRC"
-          
-          # نسخ كود OpenCV
+          # البحث عن مجلد java/src داخل sdk
+          JAVA_SRC=$(find "$SDK_DIR" -maxdepth 3 -type d -path "*/java/src" | head -1)
+          echo "JAVA_SRC=$JAVA_SRC"
           mkdir -p "$DEST/java/org"
-          if [ -d "$JAVA_SRC/org/opencv" ]; then
-            cp -r "$JAVA_SRC/org/opencv" "$DEST/java/org/"
-          else
-            echo "ERROR: org/opencv not found in $JAVA_SRC"
-            ls -la "$JAVA_SRC"
-            exit 1
-          fi
-          
-          # حذف ملفات الكاميرا
+          cp -r "$JAVA_SRC/org/opencv" "$DEST/java/org/"
+          # حذف ملفات الكاميرا التي تحتاج res
           rm -f "$DEST/java/org/opencv/android/CameraBridgeViewBase.java"
           rm -f "$DEST/java/org/opencv/android/JavaCameraView.java"
           rm -f "$DEST/java/org/opencv/android/JavaCamera2View.java"
           rm -f "$DEST/java/org/opencv/android/NativeCameraView.java"
-          
-          # نسخ المكتبات الأصلية
+          # نسخ المكتبات الأصلية .so
           mkdir -p "$DEST/jniLibs"
-          if [ -d "$SRC/native/libs/arm64-v8a" ]; then
-            cp -r "$SRC/native/libs/arm64-v8a" "$DEST/jniLibs/"
-          fi
-          if [ -d "$SRC/native/libs/armeabi-v7a" ]; then
-            cp -r "$SRC/native/libs/armeabi-v7a" "$DEST/jniLibs/"
-          fi
-          
-          echo "=== OpenCV ready ==="
-          ls "$DEST/jniLibs/" 2>/dev/null || echo "No jniLibs"
-          ls "$DEST/java/org/opencv/" 2>/dev/null || echo "No java sources"
+          cp -r "$SDK_DIR/native/libs/arm64-v8a" "$DEST/jniLibs/"
+          cp -r "$SDK_DIR/native/libs/armeabi-v7a" "$DEST/jniLibs/"
+          echo "=== Result ==="
+          ls "$DEST/jniLibs/arm64-v8a" | head
+          ls "$DEST/java/org/opencv" | head
 
       - name: Build APK
         run: ./gradlew assembleDebug --no-daemon
