@@ -16,23 +16,32 @@ class OverlayRenderer(context: Context) : View(context) {
     var detectedPieces: List<Piece> = emptyList()
     var shots: List<ShotPath> = emptyList()
     var showGuides: Boolean = true
+    var strongAim: Boolean = false
+    var hideExpectedPath: Boolean = false
+    var myPieceColor: Int = -1
+    var playerPosition: Int = -1
 
-    // ===== متغيرات المرحلة 3 (تتحكم بها القائمة العائمة) =====
-    var strongAim: Boolean = false        // التصويب القوي
-    var hideExpectedPath: Boolean = false // إخفاء المسار المتوقع
-    var myPieceColor: Int = -1            // -1=تلقائي, 0=أسود, 1=أبيض
-    var playerPosition: Int = -1          // -1=تلقائي, 0=بالأعلى, 1=بالأسفل
+    // ===== عدّاد القطع =====
+    var blackCount: Int = 0
+    var whiteCount: Int = 0
+    var currentTurn: String = "في انتظار التعرف..."
 
-    // ---- إطار الرقعة والخطوط المرجعية ----
+    // ---- إطار الرقعة ----
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(190, 0, 229, 255); style = Paint.Style.STROKE; strokeWidth = 4f
     }
     private val baselinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(140, 148, 163, 184); style = Paint.Style.STROKE; strokeWidth = 2.5f
     }
+
+    // ---- الجيوب (4 فقط في الأركان) ----
     private val pocketPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(120, 255, 255, 255); style = Paint.Style.STROKE; strokeWidth = 3f
     }
+    private val cornerPockets = listOf(
+        Vec2(0.06f, 0.06f), Vec2(0.94f, 0.06f),
+        Vec2(0.06f, 0.94f), Vec2(0.94f, 0.94f)
+    )
 
     // ---- ألوان القطع والمضرب ----
     private val blackPiecePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -48,7 +57,7 @@ class OverlayRenderer(context: Context) : View(context) {
         color = Color.argb(255, 0, 255, 120); style = Paint.Style.STROKE; strokeWidth = 5f
     }
 
-    // ---- خطوط المسار بأسلوب الفيديو ----
+    // ---- خطوط المسار ----
     private val strikerShotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(245, 255, 60, 120); style = Paint.Style.STROKE; strokeWidth = 6f
     }
@@ -63,15 +72,18 @@ class OverlayRenderer(context: Context) : View(context) {
         color = Color.argb(255, 0, 255, 128); style = Paint.Style.STROKE; strokeWidth = 4f
     }
 
-    // ---- الـ HUD النصي ----
+    // ---- الـ HUD ----
     private val hudBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(200, 8, 12, 20); style = Paint.Style.FILL
     }
     private val hudTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE; textSize = 34f; typeface = Typeface.DEFAULT_BOLD
+        color = Color.WHITE; textSize = 32f; typeface = Typeface.DEFAULT_BOLD
     }
     private val hudTextPaint2 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(255, 120, 255, 160); textSize = 30f; typeface = Typeface.DEFAULT_BOLD
+        color = Color.argb(255, 120, 255, 160); textSize = 28f; typeface = Typeface.DEFAULT_BOLD
+    }
+    private val hudTextPaint3 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(255, 255, 215, 64); textSize = 26f; typeface = Typeface.DEFAULT_BOLD
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -89,7 +101,8 @@ class OverlayRenderer(context: Context) : View(context) {
         val baseY = top + strikerPos.y * bh
         canvas.drawLine(left + bw * 0.16f, baseY, right - bw * 0.16f, baseY, baselinePaint)
 
-        for (p in BoardGeometry.pockets) {
+        // 4 جيوب فقط
+        for (p in cornerPockets) {
             canvas.drawCircle(left + p.x * bw, top + p.y * bh, 18f, pocketPaint)
         }
 
@@ -106,7 +119,7 @@ class OverlayRenderer(context: Context) : View(context) {
 
         canvas.drawCircle(left + strikerPos.x * bw, top + strikerPos.y * bh, 20f, strikerPaint)
 
-        // ---- رسم أفضل تسديدة بأسلوب الفيديو ----
+        // ---- رسم أفضل تسديدة ----
         val best = shots.firstOrNull()
         if (best != null && !hideExpectedPath) {
             val sx = left + best.start.x * bw
@@ -116,7 +129,6 @@ class OverlayRenderer(context: Context) : View(context) {
             best.bounce?.let { b ->
                 val bx = left + b.x * bw
                 val by = top + b.y * bh
-                // عند التصويب القوي نجعل خط المضرب أسمك
                 strikerShotPaint.strokeWidth = if (strongAim) 9f else 6f
                 canvas.drawLine(sx, sy, bx, by, strikerShotPaint)
                 canvas.drawLine(bx, by, px, py, ballPathPaint)
@@ -125,14 +137,25 @@ class OverlayRenderer(context: Context) : View(context) {
             canvas.drawCircle(px, py, 22f, pocketRingPaint)
         }
 
-        // ---- الـ HUD ----
+        // ---- الـ HUD المحدث (مع عدّاد القطع والدور) ----
+        val boxW = (width - 40f).coerceAtLeast(300f)
+        val boxH = if (best != null) 200f else 140f
+        canvas.drawRoundRect(20f, 20f, 20f + boxW, 20f + boxH, 18f, 18f, hudBgPaint)
+
+        var yPos = 60f
+        canvas.drawText("موقعك: ${if (playerPosition == 0) "بالأعلى" else if (playerPosition == 1) "بالأسفل" else "تلقائي"} | لونك: ${if (myPieceColor == 0) "أسود" else if (myPieceColor == 1) "أبيض" else "تلقائي"}", 40f, yPos, hudTextPaint)
+        yPos += 40f
+        canvas.drawText("دورك الآن — جاهز للتحليل", 40f, yPos, hudTextPaint2)
+        yPos += 40f
+        canvas.drawText("القطع المتبقية: أسود $blackCount • أبيض $whiteCount", 40f, yPos, hudTextPaint3)
+
         if (best != null) {
-            val boxW = (width - 40f).coerceAtLeast(300f)
-            canvas.drawRoundRect(20f, 20f, 20f + boxW, 160f, 18f, 18f, hudBgPaint)
+            yPos += 45f
             val line1 = "التصويب القوي | الاتجاه: ${best.angleDeg.toInt()}°"
-            val line2 = "تصويب قوي (${best.typeLabel}): الجيب ${best.pocketName} (${best.confidencePct}%)"
-            canvas.drawText(line1, 40f, 78f, hudTextPaint)
-            canvas.drawText(line2, 40f, 130f, hudTextPaint2)
+            val line2 = "(${best.typeLabel}): الجيب ${best.pocketName} (${best.confidencePct}%)"
+            canvas.drawText(line1, 40f, yPos, hudTextPaint)
+            yPos += 35f
+            canvas.drawText(line2, 40f, yPos, hudTextPaint2)
         }
     }
 }
