@@ -54,10 +54,9 @@ jobs:
           mkdir -p "$DEST/java/org"
           cp -r "$JAVA_SRC/org/opencv" "$DEST/java/org/"
           
-          # ===== حذف كل ملفات الكاميرا ما عدا OpenCVLoader و Utils =====
+          # ===== حذف كل ملفات الكاميرا، مع الاحتفاظ بـ 3 ملفات أساسية فقط =====
           cd "$DEST/java/org/opencv/android"
-          ls -la
-          find . -type f ! -name "OpenCVLoader.java" ! -name "Utils.java" -delete
+          find . -type f ! -name "OpenCVLoader.java" ! -name "Utils.java" ! -name "StaticHelper.java" -delete
           echo "=== Remaining files in android/ ==="
           ls -la
           
