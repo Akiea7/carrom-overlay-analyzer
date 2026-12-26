@@ -71,13 +71,18 @@ class OverlayService : Service() {
     private var recordingStartTime: Long = 0
 
     override fun onCreate() {
-        super.onCreate()
-        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        startForeground(101, buildNotification())
-        addOverlayCanvas()
-        addFloatingBubble()
+    super.onCreate()
+    // تهيئة OpenCV
+    if (!org.opencv.android.OpenCVLoader.initDebug()) {
+        android.util.Log.e("OpenCV", "فشل تحميل OpenCV")
+    } else {
+        android.util.Log.d("OpenCV", "تم تحميل OpenCV بنجاح")
     }
-
+    windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+    startForeground(101, buildNotification())
+    addOverlayCanvas()
+    addFloatingBubble()
+}
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val code = intent?.getIntExtra("RESULT_CODE", Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
         val data: Intent? = intent?.getParcelableExtra("DATA")
