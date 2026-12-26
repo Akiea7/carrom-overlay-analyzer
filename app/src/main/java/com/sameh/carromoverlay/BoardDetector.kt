@@ -4,7 +4,7 @@ import android.graphics.Bitmap
 import org.opencv.android.Utils
 import org.opencv.core.Core
 import org.opencv.core.Mat
-import org.opencv.core.MatOfPoint
+import org.opencv.core.MatOfPoint2f
 import org.opencv.core.Point
 import org.opencv.core.Scalar
 import org.opencv.core.Size
@@ -79,11 +79,16 @@ object BoardDetector {
         hsv.release(); roi.release()
         mStriker.release(); mBlack.release(); mWhite.release(); mRed.release()
 
-        val striker = strikerPts.firstOrNull()?.let { Vec2(it.x / w, it.y / h) } ?: Vec2(0.5f, 0.85f)
+        // ===== إصلاح الخطأ 1: تحويل Double -> Float عبر .toFloat() =====
+        val striker = strikerPts.firstOrNull()?.let {
+            Vec2((it.x / w).toFloat(), (it.y / h).toFloat())
+        } ?: Vec2(0.5f, 0.85f)
+
         val pieces = mutableListOf<Piece>()
-        pieces += blackPts.map { Piece(Vec2(it.x / w, it.y / h), PieceColor.BLACK) }
-        pieces += whitePts.map { Piece(Vec2(it.x / w, it.y / h), PieceColor.WHITE) }
-        pieces += redPts.map  { Piece(Vec2(it.x / w, it.y / h), PieceColor.RED) }
+        pieces += blackPts.map { Piece(Vec2((it.x / w).toFloat(), (it.y / h).toFloat()), PieceColor.BLACK) }
+        pieces += whitePts.map { Piece(Vec2((it.x / w).toFloat(), (it.y / h).toFloat()), PieceColor.WHITE) }
+        pieces += redPts.map  { Piece(Vec2((it.x / w).toFloat(), (it.y / h).toFloat()), PieceColor.RED) }
+
         val finalPieces = pieces.filter {
             kotlin.math.hypot(it.pos.x - striker.x, it.pos.y - striker.y) > 0.06f
         }.take(19)
@@ -92,8 +97,9 @@ object BoardDetector {
         return DetectedBoard(striker = striker, pieces = finalPieces)
     }
 
+    // ===== إصلاح الخطأ 2: MatOfPoint2f بدل MatOfPoint =====
     private fun findCenters(mask: Mat, minArea: Double, maxArea: Double, minCirc: Double): List<Point> {
-        val contours = mutableListOf<MatOfPoint>()
+        val contours = mutableListOf<MatOfPoint2f>()
         val hierarchy = Mat()
         Imgproc.findContours(mask, contours, hierarchy, Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_SIMPLE)
         hierarchy.release()
