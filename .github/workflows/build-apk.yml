@@ -31,20 +31,25 @@ jobs:
           unzip -q opencv.zip
           SRC="/tmp/OpenCV-4.10.0-android/sdk"
           DEST="$GITHUB_WORKSPACE/app/src/main"
-          # نسخ كود OpenCV (Java)
+          
+          # نسخ كود OpenCV (Java) — المسار الصحيح
           mkdir -p "$DEST/java/org"
-          cp -r "$SRC/java/src/main/java/org/opencv" "$DEST/java/org/"
+          cp -r "$SRC/java/src/org/opencv" "$DEST/java/org/"
+          
           # حذف ملفات الكاميرا التي تحتاج res (لا نستخدمها)
           rm -f "$DEST/java/org/opencv/android/CameraBridgeViewBase.java"
           rm -f "$DEST/java/org/opencv/android/JavaCameraView.java"
           rm -f "$DEST/java/org/opencv/android/JavaCamera2View.java"
           rm -f "$DEST/java/org/opencv/android/NativeCameraView.java"
+          
           # نسخ المكتبات الأصلية (.so)
           mkdir -p "$DEST/jniLibs"
           cp -r "$SRC/native/libs/arm64-v8a" "$DEST/jniLibs/"
           cp -r "$SRC/native/libs/armeabi-v7a" "$DEST/jniLibs/"
+          
           echo "OpenCV ready:"
           ls "$DEST/jniLibs/arm64-v8a" | head
+          ls "$DEST/java/org/opencv" | head
 
       - name: Build APK
         run: ./gradlew assembleDebug --no-daemon
