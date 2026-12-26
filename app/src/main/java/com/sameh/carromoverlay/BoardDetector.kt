@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import org.opencv.android.Utils
 import org.opencv.core.Core
 import org.opencv.core.Mat
+import org.opencv.core.MatOfPoint
 import org.opencv.core.MatOfPoint2f
 import org.opencv.core.Point
 import org.opencv.core.Scalar
@@ -79,7 +80,6 @@ object BoardDetector {
         hsv.release(); roi.release()
         mStriker.release(); mBlack.release(); mWhite.release(); mRed.release()
 
-        // ===== إصلاح الخطأ 1: تحويل Double -> Float عبر .toFloat() =====
         val striker = strikerPts.firstOrNull()?.let {
             Vec2((it.x / w).toFloat(), (it.y / h).toFloat())
         } ?: Vec2(0.5f, 0.85f)
@@ -97,9 +97,9 @@ object BoardDetector {
         return DetectedBoard(striker = striker, pieces = finalPieces)
     }
 
-    // ===== إصلاح الخطأ 2: MatOfPoint2f بدل MatOfPoint =====
     private fun findCenters(mask: Mat, minArea: Double, maxArea: Double, minCirc: Double): List<Point> {
-        val contours = mutableListOf<MatOfPoint2f>()
+        // ===== استخدام MatOfPoint (المتوقع من findContours) =====
+        val contours = mutableListOf<MatOfPoint>()
         val hierarchy = Mat()
         Imgproc.findContours(mask, contours, hierarchy, Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_SIMPLE)
         hierarchy.release()
@@ -107,13 +107,16 @@ object BoardDetector {
         for (c in contours) {
             val area = Imgproc.contourArea(c)
             if (area < minArea || area > maxArea) continue
-            val per = Imgproc.arcLength(c, true)
+            // ===== تحويل إلى MatOfPoint2f للدوال التي تحتاجها =====
+            val c2f = MatOfPoint2f(*c.toArray())
+            val per = Imgproc.arcLength(c2f, true)
             if (per < 1e-3) continue
             val circularity = 4 * PI * area / (per * per)
             if (circularity < minCirc) continue
-            val mom = Imgproc.moments(c)
+            val mom = Imgproc.moments(c2f)
             if (mom.m00 < 1e-3) continue
             out.add(Point(mom.m10 / mom.m00, mom.m01 / mom.m00))
+            c2f.release()
         }
         for (c in contours) c.release()
         return out
