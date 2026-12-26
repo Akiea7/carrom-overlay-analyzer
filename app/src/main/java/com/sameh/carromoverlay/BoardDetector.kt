@@ -11,35 +11,6 @@ data class DetectedBoard(
     val striker: Vec2,
     val pieces: List<Piece>
 ) {
-    // واجهة متوافقة مع الكود القديم (لرسم القطع فقط كنقاط)
-    val piecePoints: List<Vec2> get() = pieces.map { it.pos }
-}
-
-object BoardDetector {
-
-    // عتبات HSV قابلة للضبط لاحقاً حسب اللعبة
-    private const val STRIKER_HUE_MIN = 75f   // أخضر
-    private const val STRIKER_HUE_MAX = 170f
-    private const val STRIKER_SAT_MIN = 0.45f
-    private const val STRIKER_VAL_MIN = 0.35f
-
-    private const val BLACK_VAL_MAX = 0.20f
-    private const val WHITE_VAL_MIN = 0.72f
-    private const val WHITE_SAT_MAX = 0.28f
-    private const val RED_SAT_MIN = 0.55f
-package com.sameh.carromoverlay
-
-import android.graphics.Bitmap
-import android.graphics.Color
-
-enum class PieceColor { BLACK, WHITE, RED }
-
-data class Piece(val pos: Vec2, val color: PieceColor)
-
-data class DetectedBoard(
-    val striker: Vec2,
-    val pieces: List<Piece>
-) {
     val piecePoints: List<Vec2> get() = pieces.map { it.pos }
 }
 
