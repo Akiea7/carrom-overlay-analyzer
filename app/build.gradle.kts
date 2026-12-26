@@ -13,7 +13,6 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "1.0.0"
-        // نُبقي فقط معماريات الهاتف الحقيقية لتقليل حجم الـ APK
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
@@ -31,7 +30,6 @@ android {
 
     kotlinOptions { jvmTarget = "17" }
 
-    // مهم لملفات OpenCV الأصلية
     packagingOptions {
         jniLibs {
             useLegacyPackaging = true
@@ -44,5 +42,5 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
-    // لا نحتاج dependency لـ OpenCV هنا — الـ workflow ينسخ الكود مباشرة
+    // لا نحتاج dependency لـ OpenCV — الـ workflow ينسخ الكود والمكتبات مباشرة
 }
