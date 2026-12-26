@@ -22,7 +22,6 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
-import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -73,14 +72,6 @@ class OverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        
-        // تهيئة OpenCV
-        if (!org.opencv.android.OpenCVLoader.initDebug()) {
-            Log.e("OpenCV", "فشل تحميل OpenCV")
-        } else {
-            Log.d("OpenCV", "تم تحميل OpenCV بنجاح")
-        }
-        
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         startForeground(101, buildNotification())
         addOverlayCanvas()
