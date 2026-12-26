@@ -27,7 +27,47 @@ object BoardDetector {
     private const val WHITE_VAL_MIN = 0.72f
     private const val WHITE_SAT_MAX = 0.28f
     private const val RED_SAT_MIN = 0.55f
-    private const val RED_VAL_MIN = 0.35f
+package com.sameh.carromoverlay
+
+import android.graphics.Bitmap
+import android.graphics.Color
+
+enum class PieceColor { BLACK, WHITE, RED }
+
+data class Piece(val pos: Vec2, val color: PieceColor)
+
+data class DetectedBoard(
+    val striker: Vec2,
+    val pieces: List<Piece>
+) {
+    val piecePoints: List<Vec2> get() = pieces.map { it.pos }
+}
+
+object BoardDetector {
+
+    // ===== عتبات HSV موسعة جداً لتطابق لعبة يلا لودو =====
+    
+    // المضرب الأخضر: نطاق واسع (40-175 درجة) مع تشبع متوسط
+    private const val STRIKER_HUE_MIN = 40f
+    private const val STRIKER_HUE_MAX = 175f
+    private const val STRIKER_SAT_MIN = 0.30f  // أقل من السابق
+    private const val STRIKER_VAL_MIN = 0.30f  // أقل من السابق
+
+    // القطع السوداء: سطوع منخفض (أقل من 0.40 بدلاً من 0.20)
+    private const val BLACK_VAL_MAX = 0.40f
+    private const val BLACK_SAT_MAX = 0.50f  // لتجنب الخطوط اللامعة
+
+    // القطع البيضاء: سطوع عالٍ مع تشبع منخفض
+    private const val WHITE_VAL_MIN = 0.65f  // أقل من 0.72
+    private const val WHITE_SAT_MAX = 0.35f  // أعلى من 0.28
+
+    // الملكة الحمراء: نطاق واسع
+    private const val RED_HUE_MIN_1 = 0f
+    private const val RED_HUE_MAX_1 = 20f
+    private const val RED_HUE_MIN_2 = 340f
+    private const val RED_HUE_MAX_2 = 360f
+    private const val RED_SAT_MIN = 0.45f  // أقل من 0.55
+    private const val RED_VAL_MIN = 0.30f  // أقل من 0.35
 
     fun detect(frame: Bitmap, boardRect: android.graphics.RectF): DetectedBoard? {
         val left = (frame.width * boardRect.left).toInt().coerceIn(0, frame.width - 1)
@@ -38,10 +78,9 @@ object BoardDetector {
         val h = bottom - top
         if (w < 40 || h < 40) return null
 
-        val step = 4 // خطوة أدق من 6
+        val step = 3  // أصغر من 4 لدقة أعلى
         val hsv = FloatArray(3)
 
-        // ثلاث مجموعات: المضرب الأخضر، القطع السوداء، القطع البيضاء/الحمراء
         val strikerPts = mutableListOf<Vec2>()
         val blackPts = mutableListOf<Vec2>()
         val whitePts = mutableListOf<Vec2>()
@@ -57,26 +96,25 @@ object BoardDetector {
                 val sat = hsv[1]
                 val val_ = hsv[2]
 
-                // إحداثيات نسبية داخل الرقعة
                 val nx = (x - left).toFloat() / w
                 val ny = (y - top).toFloat() / h
 
                 when {
-                    // المضرب: أخضر مشبع
+                    // المضرب الأخضر
                     hue in STRIKER_HUE_MIN..STRIKER_HUE_MAX &&
                         sat > STRIKER_SAT_MIN && val_ > STRIKER_VAL_MIN ->
                         strikerPts += Vec2(nx, ny)
 
-                    // قطع سوداء: سطوع منخفض جداً
-                    val_ < BLACK_VAL_MAX ->
-                        blackPts += Vec2(nx, ny)
-
-                    // ملكة حمراء
-                    (hue < 15f || hue > 345f) &&
+                    // الملكة الحمراء (فحص قبل الأسود والأبيض لأنها مميزة)
+                    (hue in RED_HUE_MIN_1..RED_HUE_MAX_1 || hue in RED_HUE_MIN_2..RED_HUE_MAX_2) &&
                         sat > RED_SAT_MIN && val_ > RED_VAL_MIN ->
                         redPts += Vec2(nx, ny)
 
-                    // قطع بيضاء/عاجية
+                    // القطع السوداء
+                    val_ < BLACK_VAL_MAX && sat < BLACK_SAT_MAX ->
+                        blackPts += Vec2(nx, ny)
+
+                    // القطع البيضاء
                     val_ > WHITE_VAL_MIN && sat < WHITE_SAT_MAX ->
                         whitePts += Vec2(nx, ny)
                 }
@@ -85,10 +123,10 @@ object BoardDetector {
             y += step
         }
 
-        // تجميع النقاط المتقاربة إلى مركز قطعة واحدة
+        // تجميع النقاط المتقاربة
         fun cluster(pts: List<Vec2>, minDist: Float): List<Vec2> {
             val out = mutableListOf<Vec2>()
-            val sums = mutableListOf<FloatArray>() // x,y,count
+            val sums = mutableListOf<FloatArray>()
             for (pt in pts) {
                 var idx = -1
                 for (i in out.indices) {
@@ -106,16 +144,15 @@ object BoardDetector {
                     out[idx] = Vec2(sums[idx][0] / sums[idx][2], sums[idx][1] / sums[idx][2])
                 }
             }
-            // تجاهل المجموعات الصغيرة (ضوضاء)
-            return out.filterIndexed { i, _ -> sums[i][2] >= 3f }
+            return out.filterIndexed { i, _ -> sums[i][2] >= 2f }  // تقليل من 3 إلى 2
         }
 
-        val strikerCluster = cluster(strikerPts, 0.05f)
-        val blackCluster = cluster(blackPts, 0.04f)
-        val whiteCluster = cluster(whitePts, 0.04f)
-        val redCluster = cluster(redPts, 0.04f)
+        val strikerCluster = cluster(strikerPts, 0.06f)  // أكبر من 0.05
+        val blackCluster = cluster(blackPts, 0.045f)
+        val whiteCluster = cluster(whitePts, 0.045f)
+        val redCluster = cluster(redPts, 0.045f)
 
-        // المضرب = أكبر تجمع أخضر (أو افتراضي أسفل الرقعة)
+        // المضرب = أكبر تجمع أخضر
         val striker = strikerCluster.firstOrNull() ?: Vec2(0.5f, 0.85f)
 
         val pieces = mutableListOf<Piece>()
@@ -123,10 +160,10 @@ object BoardDetector {
         pieces += whiteCluster.map { Piece(it, PieceColor.WHITE) }
         pieces += redCluster.map { Piece(it, PieceColor.RED) }
 
-        // إزالة القطع التي تتطابق مع موقع المضرب (المضرب أخضر لكن قد يخطئ)
+        // إزالة القطع التي تتطابق مع المضرب
         val finalPieces = pieces.filter {
             kotlin.math.hypot(it.pos.x - striker.x, it.pos.y - striker.y) > 0.06f
-        }.take(19) // أقصى عدد قطع في الكاروم
+        }.take(19)
 
         if (finalPieces.isEmpty() && strikerCluster.isEmpty()) return null
 
