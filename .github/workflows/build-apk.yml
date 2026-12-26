@@ -23,7 +23,6 @@ jobs:
           fi
           chmod +x gradlew
 
-      # ===== تحميل OpenCV SDK 4.9.0 بشكل موثوق =====
       - name: Setup OpenCV
         run: |
           set -e
@@ -42,9 +41,6 @@ jobs:
             exit 1
           fi
           unzip -q opencv.zip
-          echo "=== /tmp contents ==="
-          ls /tmp | grep -i opencv
-          # البحث عن مجلد sdk ديناميكياً بغض النظر عن اسم المجلد الأب
           SDK_DIR=$(find /tmp -maxdepth 3 -type d -name "sdk" | head -1)
           echo "SDK_DIR=$SDK_DIR"
           if [ -z "$SDK_DIR" ]; then
@@ -53,23 +49,26 @@ jobs:
             exit 1
           fi
           DEST="$GITHUB_WORKSPACE/app/src/main"
-          # البحث عن مجلد java/src داخل sdk
           JAVA_SRC=$(find "$SDK_DIR" -maxdepth 3 -type d -path "*/java/src" | head -1)
           echo "JAVA_SRC=$JAVA_SRC"
           mkdir -p "$DEST/java/org"
           cp -r "$JAVA_SRC/org/opencv" "$DEST/java/org/"
-          # حذف ملفات الكاميرا التي تحتاج res
-          rm -f "$DEST/java/org/opencv/android/CameraBridgeViewBase.java"
-          rm -f "$DEST/java/org/opencv/android/JavaCameraView.java"
-          rm -f "$DEST/java/org/opencv/android/JavaCamera2View.java"
-          rm -f "$DEST/java/org/opencv/android/NativeCameraView.java"
+          
+          # ===== حذف كل ملفات الكاميرا ما عدا OpenCVLoader و Utils =====
+          cd "$DEST/java/org/opencv/android"
+          ls -la
+          find . -type f ! -name "OpenCVLoader.java" ! -name "Utils.java" -delete
+          echo "=== Remaining files in android/ ==="
+          ls -la
+          
           # نسخ المكتبات الأصلية .so
           mkdir -p "$DEST/jniLibs"
           cp -r "$SDK_DIR/native/libs/arm64-v8a" "$DEST/jniLibs/"
           cp -r "$SDK_DIR/native/libs/armeabi-v7a" "$DEST/jniLibs/"
+          
           echo "=== Result ==="
           ls "$DEST/jniLibs/arm64-v8a" | head
-          ls "$DEST/java/org/opencv" | head
+          ls "$DEST/java/org/opencv/android/"
 
       - name: Build APK
         run: ./gradlew assembleDebug --no-daemon
