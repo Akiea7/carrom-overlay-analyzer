@@ -1,7 +1,15 @@
 package com.sameh.carromoverlay
 
 import android.graphics.Bitmap
-import android.graphics.Color
+import org.opencv.android.Utils
+import org.opencv.core.Core
+import org.opencv.core.Mat
+import org.opencv.core.MatOfPoint
+import org.opencv.core.Point
+import org.opencv.core.Scalar
+import org.opencv.core.Size
+import org.opencv.imgproc.Imgproc
+import kotlin.math.PI
 
 enum class PieceColor { BLACK, WHITE, RED }
 
@@ -16,101 +24,101 @@ data class DetectedBoard(
 
 object BoardDetector {
 
+    // عتبات HSV (H:0-180 في OpenCV)
+    private val strikerLower = Scalar(35.0, 80.0, 80.0)
+    private val strikerUpper = Scalar(85.0, 255.0, 255.0)
+
+    private val blackLower = Scalar(0.0, 0.0, 0.0)
+    private val blackUpper = Scalar(180.0, 90.0, 70.0)
+
+    private val whiteLower = Scalar(0.0, 0.0, 210.0)
+    private val whiteUpper = Scalar(180.0, 40.0, 255.0)
+
+    private val redLower1 = Scalar(0.0, 120.0, 80.0)
+    private val redUpper1 = Scalar(10.0, 255.0, 255.0)
+    private val redLower2 = Scalar(170.0, 120.0, 80.0)
+    private val redUpper2 = Scalar(180.0, 255.0, 255.0)
+
     fun detect(frame: Bitmap, boardRect: android.graphics.RectF): DetectedBoard? {
         val left = (frame.width * boardRect.left).toInt().coerceIn(0, frame.width - 1)
         val top = (frame.height * boardRect.top).toInt().coerceIn(0, frame.height - 1)
         val right = (frame.width * boardRect.right).toInt().coerceIn(left + 1, frame.width)
         val bottom = (frame.height * boardRect.bottom).toInt().coerceIn(top + 1, frame.height)
-        val w = right - left
-        val h = bottom - top
-        if (w < 40 || h < 40) return null
+        if (right - left < 40 || bottom - top < 40) return null
 
-        val step = 2
-        val hsv = FloatArray(3)
+        val src = Mat()
+        Utils.bitmapToMat(frame, src)
+        Imgproc.cvtColor(src, src, Imgproc.COLOR_RGBA2RGB)
+        val roi = Mat(src, org.opencv.core.Rect(left, top, right - left, bottom - top))
+        src.release()
 
-        val greenPts = mutableListOf<Vec2>()
-        val blackPts = mutableListOf<Vec2>()
-        val whitePts = mutableListOf<Vec2>()
-        val redPts = mutableListOf<Vec2>()
+        val hsv = Mat()
+        Imgproc.cvtColor(roi, hsv, Imgproc.COLOR_RGB2HSV)
+        Imgproc.GaussianBlur(hsv, hsv, Size(5.0, 5.0), 0.0)
 
-        var y = top
-        while (y < bottom) {
-            var x = left
-            while (x < right) {
-                val c = frame.getPixel(x, y)
-                Color.colorToHSV(c, hsv)
-                val hue = hsv[0]
-                val sat = hsv[1]
-                val val_ = hsv[2]
-                val nx = (x - left).toFloat() / w
-                val ny = (y - top).toFloat() / h
+        val w = roi.width().toFloat()
+        val h = roi.height().toFloat()
 
-                when {
-                    // المضرب الأخضر (مشبع)
-                    hue in 70f..160f && sat > 0.45f && val_ > 0.35f -> greenPts += Vec2(nx, ny)
-                    // الملكة الحمراء
-                    (hue < 15f || hue > 345f) && sat > 0.5f && val_ > 0.35f -> redPts += Vec2(nx, ny)
-                    // أسود نقي (أغمق من الظلال)
-                    val_ < 0.22f && sat < 0.4f -> blackPts += Vec2(nx, ny)
-                    // أبيض نقي (أفتح من الخشب)
-                    val_ > 0.82f && sat < 0.18f -> whitePts += Vec2(nx, ny)
-                }
-                x += step
-            }
-            y += step
+        val mStriker = Mat(); val mBlack = Mat(); val mWhite = Mat(); val mRed = Mat()
+        Core.inRange(hsv, strikerLower, strikerUpper, mStriker)
+        Core.inRange(hsv, blackLower, blackUpper, mBlack)
+        Core.inRange(hsv, whiteLower, whiteUpper, mWhite)
+        val r1 = Mat(); val r2 = Mat()
+        Core.inRange(hsv, redLower1, redUpper1, r1)
+        Core.inRange(hsv, redLower2, redUpper2, r2)
+        Core.bitwise_or(r1, r2, mRed)
+        r1.release(); r2.release()
+
+        // تنقية الماسكات
+        val kernel = Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(3.0, 3.0))
+        for (m in listOf(mStriker, mBlack, mWhite, mRed)) {
+            Imgproc.morphologyEx(m, m, Imgproc.MORPH_OPEN, kernel)
+            Imgproc.morphologyEx(m, m, Imgproc.MORPH_CLOSE, kernel)
         }
+        kernel.release()
 
-        // تجميع + فلترة ذكية (حجم + استدارة + كثافة)
-        fun findBlobs(pts: List<Vec2>, minCount: Int, maxCount: Int, minDist: Float): List<Vec2> {
-            val centers = mutableListOf<FloatArray>() // x,y,count,minX,maxX,minY,maxY
-            for (pt in pts) {
-                var idx = -1
-                for (i in centers.indices) {
-                    if (kotlin.math.hypot(centers[i][0] - pt.x, centers[i][1] - pt.y) < minDist) {
-                        idx = i; break
-                    }
-                }
-                if (idx == -1) {
-                    centers.add(floatArrayOf(pt.x, pt.y, 1f, pt.x, pt.x, pt.y, pt.y))
-                } else {
-                    val c = centers[idx]
-                    c[0] = (c[0] * c[2] + pt.x) / (c[2] + 1f)
-                    c[1] = (c[1] * c[2] + pt.y) / (c[2] + 1f)
-                    c[2] += 1f
-                    c[3] = minOf(c[3], pt.x); c[4] = maxOf(c[4], pt.x)
-                    c[5] = minOf(c[5], pt.y); c[6] = maxOf(c[6], pt.y)
-                }
-            }
-            return centers.filter { c ->
-                val count = c[2]
-                if (count < minCount || count > maxCount) return@filter false
-                val bw = c[4] - c[3]
-                val bh = c[6] - c[5]
-                if (bw <= 0f || bh <= 0f) return@filter false
-                val aspect = bw / bh
-                if (aspect < 0.6f || aspect > 1.6f) return@filter false  // ليست دائرية
-                val density = count / (bw * bh)
-                density > 0.5f  // الدائرة الكاملة ~0.78، الخطوط الرفيعة أقل
-            }.map { Vec2(it[0], it[1]) }
-        }
+        val strikerPts = findCenters(mStriker, 250.0, 4000.0, 0.40)
+        val blackPts = findCenters(mBlack, 180.0, 3000.0, 0.40)
+        val whitePts = findCenters(mWhite, 180.0, 3000.0, 0.40)
+        val redPts = findCenters(mRed, 150.0, 2500.0, 0.35)
 
-        val greenBlobs = findBlobs(greenPts, 20, 400, 0.04f)
-        val blackBlobs = findBlobs(blackPts, 15, 300, 0.035f)
-        val whiteBlobs = findBlobs(whitePts, 15, 300, 0.035f)
-        val redBlobs  = findBlobs(redPts,  10, 200, 0.035f)
+        hsv.release(); roi.release()
+        mStriker.release(); mBlack.release(); mWhite.release(); mRed.release()
 
-        val striker = greenBlobs.firstOrNull() ?: Vec2(0.5f, 0.85f)
+        val striker = strikerPts.firstOrNull()?.let { Vec2(it.x / w, it.y / h) } ?: Vec2(0.5f, 0.85f)
 
         val pieces = mutableListOf<Piece>()
-        pieces += blackBlobs.map { Piece(it, PieceColor.BLACK) }
-        pieces += whiteBlobs.map { Piece(it, PieceColor.WHITE) }
-        pieces += redBlobs.map  { Piece(it, PieceColor.RED) }
+        pieces += blackPts.map { Piece(Vec2(it.x / w, it.y / h), PieceColor.BLACK) }
+        pieces += whitePts.map { Piece(Vec2(it.x / w, it.y / h), PieceColor.WHITE) }
+        pieces += redPts.map  { Piece(Vec2(it.x / w, it.y / h), PieceColor.RED) }
 
         val finalPieces = pieces.filter {
             kotlin.math.hypot(it.pos.x - striker.x, it.pos.y - striker.y) > 0.06f
         }.take(19)
 
-        if (finalPieces.isEmpty() && greenBlobs.isEmpty()) return null
+        if (finalPieces.isEmpty() && strikerPts.isEmpty()) return null
         return DetectedBoard(striker = striker, pieces = finalPieces)
+    }
+
+    // كشف المراكز عبر Contours + فلترة الحجم والاستدارة (يزيل ضوضاء الخشب)
+    private fun findCenters(mask: Mat, minArea: Double, maxArea: Double, minCirc: Double): List<Point> {
+        val contours = mutableListOf<MatOfPoint>()
+        val hierarchy = Mat()
+        Imgproc.findContours(mask, contours, hierarchy, Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_SIMPLE)
+        hierarchy.release()
+        val out = mutableListOf<Point>()
+        for (c in contours) {
+            val area = Imgproc.contourArea(c)
+            if (area < minArea || area > maxArea) continue
+            val per = Imgproc.arcLength(c, true)
+            if (per < 1e-3) continue
+            val circularity = 4 * PI * area / (per * per)
+            if (circularity < minCirc) continue
+            val mom = Imgproc.moments(c)
+            if (mom.m00 < 1e-3) continue
+            out.add(Point(mom.m10 / mom.m00, mom.m01 / mom.m00))
+        }
+        for (c in contours) c.release()
+        return out
     }
 }
