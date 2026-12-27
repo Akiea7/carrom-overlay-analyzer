@@ -110,7 +110,7 @@ class OverlayService : Service() {
         val rect = RectF(currentRenderer.boardRect)
         val bitmap = imageToBitmap(image) ?: return
         try {
-            val detected = BoardDetector.detect(bitmap, rect) ?: return
+            val detected = BoardDetector.detect(bitmap, rect, applicationContext) ?: return
             var pieces = detected.pieces
             when (currentRenderer.myPieceColor) {
                 0 -> pieces = pieces.filter { it.color == PieceColor.BLACK }
