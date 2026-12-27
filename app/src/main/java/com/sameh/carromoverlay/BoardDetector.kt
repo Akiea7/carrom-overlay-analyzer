@@ -52,6 +52,9 @@ object BoardDetector {
     private const val IOU_THR = 0.45f
 
     @Volatile
+    var lastStatus: String = "INIT"
+
+    @Volatile
     private var interpreter: Interpreter? = null
     private var modelLoadFailed = false
 
@@ -71,16 +74,21 @@ object BoardDetector {
         val top = (frame.height * boardRect.top).toInt().coerceIn(0, frame.height - 1)
         val right = (frame.width * boardRect.right).toInt().coerceIn(left + 1, frame.width)
         val bottom = (frame.height * boardRect.bottom).toInt().coerceIn(top + 1, frame.height)
-        if (right - left < 40 || bottom - top < 40) return null
+        if (right - left < 40 || bottom - top < 40) {
+            lastStatus = "ROI_SMALL"
+            return null
+        }
 
         val roiBitmap = Bitmap.createBitmap(frame, left, top, right - left, bottom - top)
         val tfliteResult = if (appContext != null) {
             try {
                 detectWithTflite(roiBitmap, appContext)
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                lastStatus = "TFLITE_ERR:${t.javaClass.simpleName}"
                 null
             }
         } else {
+            lastStatus = "NO_CTX"
             null
         }
         if (tfliteResult != null) {
@@ -101,9 +109,13 @@ object BoardDetector {
             return try {
                 val mapped = loadAssetModel(context, MODEL_ASSET)
                 val opts = Interpreter.Options().apply { numThreads = 4 }
-                Interpreter(mapped, opts).also { interpreter = it }
+                Interpreter(mapped, opts).also {
+                    interpreter = it
+                    lastStatus = "TFLITE_READY"
+                }
             } catch (_: Throwable) {
                 modelLoadFailed = true
+                lastStatus = "NO_ASSET"
                 null
             }
         }
@@ -123,8 +135,11 @@ object BoardDetector {
         val inputBuf = bitmapToInputBuffer(scaled)
         if (scaled != roi) scaled.recycle()
 
-        val outShape = interp.getOutputTensor(0).shape() // [1, 8, 5376] or [1, 5376, 8]
-        if (outShape.size != 3) return null
+        val outShape = interp.getOutputTensor(0).shape()
+        if (outShape.size != 3) {
+            lastStatus = "SHAPE_ERR"
+            return null
+        }
         val dim1 = outShape[1]
         val dim2 = outShape[2]
         val output = Array(1) { Array(dim1) { FloatArray(dim2) } }
@@ -165,7 +180,6 @@ object BoardDetector {
             }
             if (bestScore < CONF_THR) continue
 
-            // Normalize coordinates if exported in pixel space [0..INPUT_SIZE]
             val normScale = if (cx > 2f || cy > 2f || wBox > 2f || hBox > 2f) INPUT_SIZE.toFloat() else 1f
             val ncx = cx / normScale
             val ncy = cy / normScale
@@ -185,6 +199,7 @@ object BoardDetector {
         }
 
         val kept = nms(candidates, IOU_THR)
+        lastStatus = "TFLITE:${kept.size}"
         if (kept.isEmpty()) return null
 
         var strikerPos: Vec2? = null
@@ -194,8 +209,8 @@ object BoardDetector {
             val pt = Vec2(((b.x1 + b.x2) * 0.5f), ((b.y1 + b.y2) * 0.5f))
             when (b.clsId) {
                 0 -> pieces += Piece(pt, PieceColor.BLACK)
-                1 -> pieces += Piece(pt, PieceColor.RED)   // queen
-                2 -> if (strikerPos == null || b.score > 0.5f) strikerPos = pt // striker
+                1 -> pieces += Piece(pt, PieceColor.RED)
+                2 -> if (strikerPos == null || b.score > 0.5f) strikerPos = pt
                 3 -> pieces += Piece(pt, PieceColor.WHITE)
             }
         }
@@ -298,6 +313,7 @@ object BoardDetector {
             hypot(it.pos.x - striker.x, it.pos.y - striker.y) > 0.06f
         }.take(19)
 
+        lastStatus = "CV:${finalPieces.size}"
         if (finalPieces.isEmpty() && strikerPts.isEmpty()) return null
         return DetectedBoard(striker = striker, pieces = finalPieces)
     }
