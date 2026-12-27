@@ -25,6 +25,7 @@ class OverlayRenderer(context: Context) : View(context) {
     var blackCount: Int = 0
     var whiteCount: Int = 0
     var currentTurn: String = "في انتظار التعرف..."
+    var detectorStatus: String = "AI: WAIT"
 
     // ---- إطار الرقعة ----
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -85,6 +86,9 @@ class OverlayRenderer(context: Context) : View(context) {
     private val hudTextPaint3 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(255, 255, 215, 64); textSize = 26f; typeface = Typeface.DEFAULT_BOLD
     }
+    private val hudStatusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(255, 56, 189, 248); textSize = 24f; typeface = Typeface.DEFAULT_BOLD
+    }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
@@ -137,9 +141,9 @@ class OverlayRenderer(context: Context) : View(context) {
             canvas.drawCircle(px, py, 22f, pocketRingPaint)
         }
 
-        // ---- الـ HUD المحدث (مع عدّاد القطع والدور) ----
+        // ---- الـ HUD المحدث (مع عدّاد القطع والدور وحالة النموذج) ----
         val boxW = (width - 40f).coerceAtLeast(300f)
-        val boxH = if (best != null) 200f else 140f
+        val boxH = if (best != null) 240f else 180f
         canvas.drawRoundRect(20f, 20f, 20f + boxW, 20f + boxH, 18f, 18f, hudBgPaint)
 
         var yPos = 60f
@@ -148,9 +152,11 @@ class OverlayRenderer(context: Context) : View(context) {
         canvas.drawText("دورك الآن — جاهز للتحليل", 40f, yPos, hudTextPaint2)
         yPos += 40f
         canvas.drawText("القطع المتبقية: أسود $blackCount • أبيض $whiteCount", 40f, yPos, hudTextPaint3)
+        yPos += 36f
+        canvas.drawText(detectorStatus, 40f, yPos, hudStatusPaint)
 
         if (best != null) {
-            yPos += 45f
+            yPos += 42f
             val line1 = "التصويب القوي | الاتجاه: ${best.angleDeg.toInt()}°"
             val line2 = "(${best.typeLabel}): الجيب ${best.pocketName} (${best.confidencePct}%)"
             canvas.drawText(line1, 40f, yPos, hudTextPaint)
