@@ -5,6 +5,8 @@ import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
 import android.media.projection.MediaProjection
+import android.os.Handler
+import android.os.HandlerThread
 import android.view.Surface
 
 class ProjectionCapture(
@@ -15,8 +17,15 @@ class ProjectionCapture(
 ) {
     private val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
     private var virtualDisplay: VirtualDisplay? = null
+    private var captureThread: HandlerThread? = null
+    private var captureHandler: Handler? = null
 
     fun start(onFrameReady: (ImageReader) -> Unit) {
+        if (captureThread == null) {
+            captureThread = HandlerThread("ProjectionCaptureThread").apply { start() }
+            captureHandler = Handler(captureThread!!.looper)
+        }
+        virtualDisplay?.release()
         virtualDisplay = projection.createVirtualDisplay(
             "CarromCapture",
             width,
@@ -25,9 +34,14 @@ class ProjectionCapture(
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             reader.surface,
             null,
-            null
+            captureHandler
         )
-        reader.setOnImageAvailableListener({ ir -> onFrameReady(ir) }, null)
+        reader.setOnImageAvailableListener({ ir ->
+            try {
+                onFrameReady(ir)
+            } catch (_: Throwable) {
+            }
+        }, captureHandler)
     }
 
     fun setSurface(surface: Surface?) {
@@ -40,13 +54,18 @@ class ProjectionCapture(
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             surface ?: reader.surface,
             null,
-            null
+            captureHandler
         )
     }
 
     fun stop() {
         virtualDisplay?.release()
+        virtualDisplay = null
+        reader.setOnImageAvailableListener(null, null)
         reader.close()
+        captureThread?.quitSafely()
+        captureThread = null
+        captureHandler = null
         projection.stop()
     }
 }
