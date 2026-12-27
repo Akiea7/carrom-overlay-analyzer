@@ -110,7 +110,14 @@ class OverlayService : Service() {
         val rect = RectF(currentRenderer.boardRect)
         val bitmap = imageToBitmap(image) ?: return
         try {
-            val detected = BoardDetector.detect(bitmap, rect, applicationContext) ?: return
+            val detected = BoardDetector.detect(bitmap, rect, applicationContext)
+            if (detected == null) {
+                mainHandler.post {
+                    currentRenderer.detectorStatus = "AI: NULL (${BoardDetector.lastStatus})"
+                    currentRenderer.invalidate()
+                }
+                return
+            }
             var pieces = detected.pieces
             when (currentRenderer.myPieceColor) {
                 0 -> pieces = pieces.filter { it.color == PieceColor.BLACK }
@@ -124,6 +131,7 @@ class OverlayService : Service() {
                 maxResults = 4
             )
             mainHandler.post {
+                currentRenderer.detectorStatus = "AI: ${BoardDetector.lastStatus}"
                 currentRenderer.strikerPos = detected.striker
                 currentRenderer.detectedPieces = pieces
                 currentRenderer.shots = shots
