@@ -26,13 +26,17 @@ jobs:
           TF_ENABLE_ONEDNN_OPTS: "0"
         run: |
           set -e
-          mkdir -p /tmp/tf_out /tmp/calib app/src/main/assets
-          python - << 'EOF'
+          mkdir -p /tmp/tf_out /tmp/pypatch app/src/main/assets
+          cat << 'EOF' > /tmp/pypatch/sitecustomize.py
           import numpy as np
-          arr = np.random.rand(1, 3, 512, 512).astype(np.float32)
-          np.save("/tmp/calib/calib.npy", arr)
+          _orig_load = np.load
+          def _patched_load(*args, **kwargs):
+              kwargs.setdefault("allow_pickle", True)
+              return _orig_load(*args, **kwargs)
+          np.load = _patched_load
           EOF
-          onnx2tf -i best.onnx -o /tmp/tf_out -ois 1,3,512,512 -cind "images" /tmp/calib/calib.npy [[[[0,0,0]]]] [[[[1,1,1]]]] --non_verbose
+          export PYTHONPATH="/tmp/pypatch:${PYTHONPATH}"
+          onnx2tf -i best.onnx -o /tmp/tf_out -ois 1,3,512,512 --non_verbose
           TFLITE_FILE=$(find /tmp/tf_out -name "*float32*.tflite" | head -n 1)
           if [ -z "$TFLITE_FILE" ]; then
             TFLITE_FILE=$(find /tmp/tf_out -name "*.tflite" | head -n 1)
