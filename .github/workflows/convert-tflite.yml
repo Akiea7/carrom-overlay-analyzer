@@ -17,7 +17,7 @@ jobs:
       - name: Install converters
         run: |
           pip install --upgrade pip
-          pip install onnx onnx2tf tensorflow tf-keras onnx-graphsurgeon sng4onnx psutil
+          pip install onnx onnx2tf tensorflow tf-keras onnx-graphsurgeon sng4onnx psutil ai-edge-litert
 
       - name: Convert best.onnx to best.tflite
         env:
