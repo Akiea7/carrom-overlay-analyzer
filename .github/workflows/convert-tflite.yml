@@ -6,6 +6,8 @@ on:
 jobs:
   convert:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -17,15 +19,20 @@ jobs:
       - name: Install converters
         run: |
           pip install --upgrade pip
-          pip install onnx onnx2tf tensorflow tf-keras onnx-graphsurgeon sng4onnx psutil ai-edge-litert
+          pip install numpy onnx onnx2tf tensorflow tf-keras onnx-graphsurgeon sng4onnx psutil ai-edge-litert
 
       - name: Convert best.onnx to best.tflite
         env:
           TF_ENABLE_ONEDNN_OPTS: "0"
         run: |
           set -e
-          mkdir -p /tmp/tf_out app/src/main/assets
-          onnx2tf -i best.onnx -o /tmp/tf_out -ois 1,3,512,512 --non_verbose
+          mkdir -p /tmp/tf_out /tmp/calib app/src/main/assets
+          python - << 'EOF'
+          import numpy as np
+          arr = np.random.rand(1, 3, 512, 512).astype(np.float32)
+          np.save("/tmp/calib/calib.npy", arr)
+          EOF
+          onnx2tf -i best.onnx -o /tmp/tf_out -ois 1,3,512,512 -cind "images" /tmp/calib/calib.npy [[[[0,0,0]]]] [[[[1,1,1]]]] --non_verbose
           TFLITE_FILE=$(find /tmp/tf_out -name "*float32*.tflite" | head -n 1)
           if [ -z "$TFLITE_FILE" ]; then
             TFLITE_FILE=$(find /tmp/tf_out -name "*.tflite" | head -n 1)
@@ -39,3 +46,11 @@ jobs:
         with:
           name: best-tflite-model
           path: app/src/main/assets/best.tflite
+
+      - name: Commit best.tflite to repo
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -f app/src/main/assets/best.tflite
+          git diff --cached --quiet || git commit -m "Add converted best.tflite"
+          git push
