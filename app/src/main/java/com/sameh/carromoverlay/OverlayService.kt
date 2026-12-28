@@ -82,11 +82,24 @@ class OverlayService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val code = intent?.getIntExtra("RESULT_CODE", Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
-        val data: Intent? = intent?.getParcelableExtra("DATA")
+        val data: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent?.getParcelableExtra("DATA", Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent?.getParcelableExtra("DATA")
+        }
         if (code == Activity.RESULT_OK && data != null && capture == null) {
             val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             val projection = mgr.getMediaProjection(code, data)
-            capture = ProjectionCapture(projection).also { cap ->
+            capture = ProjectionCapture(
+                projection = projection,
+                onProjectionStopped = {
+                    mainHandler.post {
+                        renderer?.detectorStatus = "AI: PROJ_STOPPED"
+                        renderer?.invalidate()
+                    }
+                }
+            ).also { cap ->
                 cap.start { reader ->
                     val now = SystemClock.elapsedRealtime()
                     if (!analysisRunning || isDetecting || now - lastDetectMs < 350L) {
@@ -99,6 +112,10 @@ class OverlayService : Service() {
                     workerHandler.post {
                         try { processFrame(image) } finally { image.close(); isDetecting = false }
                     }
+                }
+                mainHandler.post {
+                    renderer?.detectorStatus = "AI: ${cap.lastState}"
+                    renderer?.invalidate()
                 }
             }
         }
