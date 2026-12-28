@@ -17,9 +17,11 @@ jobs:
       - name: Install converters
         run: |
           pip install --upgrade pip
-          pip install onnx onnx2tf tensorflow ai-edge-litert || pip install onnx onnx2tf tensorflow
+          pip install onnx onnx2tf tensorflow tf-keras onnx-graphsurgeon sng4onnx
 
       - name: Convert best.onnx to best.tflite
+        env:
+          TF_ENABLE_ONEDNN_OPTS: "0"
         run: |
           set -e
           mkdir -p /tmp/tf_out app/src/main/assets
